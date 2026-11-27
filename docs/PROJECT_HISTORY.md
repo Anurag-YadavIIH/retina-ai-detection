@@ -74,7 +74,8 @@ Render free tier: 512 MB RAM, 0.1 CPU. PyTorch plus a full-resolution overlay ra
 - [x] App switched to v3.1 classifier + 1024 U-Net (2026-11-28): shared `utils/fundus.py` (crop to eye, resize to the ONNX input size; 224 path kept for old models), `export_onnx.py` reads arch/size from checkpoints (re-export identical to Kaggle's file), heatmap shown in the eye's real proportions, IDRiD sample photos added, 7 tests pass, peak 820 MB and about 2.5 s per photo on 1 thread, function about 350 MB.
 - [x] App improvements (2026-11-28): referral advice from the validated threshold (0.5147: 92.1% sensitivity, 89.6% specificity on 392 test patients; `model/classifier_card.json`); photo-quality warnings (`utils/quality.py`; thresholds set on 81 real IDRiD photos, none of which trigger, and degraded copies, all of which do); square panels with click-to-enlarge; heatmap faded at the dark border and picture edge (7%), hotspots inside the eye kept. 9 tests pass. Found: on a dark, blurred photo the model still says Proliferative 84.5%, so the warnings matter; heatmaps sometimes highlight the eye's rim (possible shortcut).
 - [x] All three result panels cropped to the same eye region (`fundus_box`); lesion area now reported as a share of the eye, not of the whole picture. Checked: no OpenAI or other API use, no keys in the code, notebooks or git history; `.env` and `kaggle.json` ignored.
-- [ ] Deploy on Vercel and add the live link to the README.
+- [x] Deployed on Vercel (2026-11-28, commit c01c898): https://retina-ai-detection.vercel.app. Live check from a browser: all three samples give the same grades and referral advice as locally, all panels returned; about 9 s for the first request and 6 to 7 s after (one shared CPU on the free plan, against 2.5 s locally).
+- [ ] Possible next: 8-bit quantised models for speed (re-check accuracy on the test sets), external validation of the classifier (e.g. IDRiD grading set).
 
 ## Session log
 

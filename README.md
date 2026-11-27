@@ -12,7 +12,7 @@ A web app and training pipeline that grades diabetic retinopathy from a retinal 
 - **How:** every model version is tested on the same held-out patients, duplicate photos and contradictory labels are removed before splitting, each test set is used once, and results carry bootstrap confidence intervals.
 - **Built with:** Python, PyTorch, torchvision, segmentation-models-pytorch, ONNX Runtime, Flask, OpenCV, Kaggle GPUs.
 
-**Status:** the app now serves both new models, tested end to end (about 2.5 seconds and 820 MB of memory per photo on one CPU core). It is being deployed on Vercel; the live link will be added here.
+**Live demo:** [retina-ai-detection.vercel.app](https://retina-ai-detection.vercel.app). It runs on Vercel's free plan: about 7 seconds per photo, a few more for the first request after a quiet spell. Try it with one of the sample photos in [public/static/sample_images/](public/static/sample_images/).
 
 ![Segmentation on IDRiD test photos: best, median and worst cases](docs/results/segmentation_1024_test_examples.png)
 
@@ -136,7 +136,7 @@ The original local pipeline (`train.py`, `evaluate.py`, `segmentation/seg_train_
 
 **Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. Nine end-to-end tests pass.
 
-**Not done yet:** the Vercel deployment and the live link. The Render free tier (512 MB) is too small for the current models.
+**Deployed** on Vercel (free plan, 2 GB). The Render free tier (512 MB) is too small for the current models.
 
 **Known weaknesses:**
 - APTOS photos come from one hospital network in India (Aravind Eye Hospital). Performance on other cameras and populations is unknown.
