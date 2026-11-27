@@ -1,274 +1,193 @@
 # predict.py
 #
-# Handles all inference logic:
-#   - Load the saved model
-#   - Preprocess a single uploaded image
-#   - Run prediction + confidence scores
-#   - Generate Grad-CAM heatmap
+# Classifier inference for the web app, served with ONNX Runtime:
+#   - load the exported classifier once (model/classifier_cam.onnx)
+#   - preprocess one uploaded image exactly as in training and evaluation
+#   - return the predicted grade, confidence and all class probabilities
+#   - draw the heatmap over the region of the image the model actually saw
 #
-# Used by app.py (Flask backend)
+# Why ONNX Runtime instead of PyTorch: the free hosting tier has 512 MB of
+# RAM, and importing PyTorch alone uses most of it. ONNX Runtime runs the
+# same network, with the same outputs, in a fraction of the memory.
+# model/classifier_cam.onnx is generated from model/retina_model_weighted.pth
+# by export_onnx.py. Training and evaluation still use PyTorch.
+#
+# About the heatmap: ResNet18 ends in global average pooling followed by a
+# single linear layer. For that architecture, Grad-CAM taken at the output
+# of the last residual block reduces exactly to a weighted sum of that
+# block's feature maps, using the linear layer's weights for the predicted
+# class (the original CAM method). export_onnx.py builds that sum into the
+# exported model, so the heatmap comes out of the same forward pass with no
+# gradients needed, and it checks the result against a gradient-based
+# Grad-CAM before writing the file.
+#
+# Used by app.py (Flask backend).
 
+import io
 import os
+
 import numpy as np
-import cv2
-import torch
-import torch.nn as nn
-from torchvision import models
+import onnxruntime as ort
 from PIL import Image
 
-from utils.preprocess import (
-    get_inference_transforms,
+from utils.class_info import (
     CLASS_NAMES,
     CLASS_LABELS,
     CLASS_DESCRIPTIONS,
     CLASS_COLORS,
+    IMAGENET_MEAN,
+    IMAGENET_STD,
 )
 
 # ─────────────────────────────────────────────
 # CONFIGURATION
 # ─────────────────────────────────────────────
 
-MODEL_PATH  = "model/retina_model_weighted.pth"
-NUM_CLASSES = 5
-DEVICE      = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH   = os.path.join(PROJECT_ROOT, "model", "classifier_cam.onnx")
+
+# Same geometry as utils/preprocess.get_inference_transforms():
+# resize to 256x256, then take the centre 224x224.
+RESIZE = 256
+CROP   = 224
+
+_MEAN = np.array(IMAGENET_MEAN, dtype=np.float32)
+_STD  = np.array(IMAGENET_STD, dtype=np.float32)
 
 
 # ─────────────────────────────────────────────
-# MODEL LOADER  (singleton pattern)
-# Load the model once when the server starts —
-# not on every request (that would be very slow).
+# MODEL LOADER  (load once, reuse for every request)
 # ─────────────────────────────────────────────
 
-_model = None   # module-level cache
+_session = None
+
+
+def make_session(path):
+    """An ONNX Runtime session tuned for a small, single-request server."""
+    opts = ort.SessionOptions()
+    opts.intra_op_num_threads = 1       # the free instance has 0.1 CPU
+    opts.inter_op_num_threads = 1
+    opts.enable_cpu_mem_arena = False   # lower peak memory on a 512 MB box
+    return ort.InferenceSession(path, opts, providers=["CPUExecutionProvider"])
+
 
 def load_model():
-    """
-    Load the trained ResNet18 model from disk.
-    Uses a module-level cache so it's only loaded once.
-    """
-    global _model
-
-    if _model is not None:
-        return _model   # already loaded — return cached version
-
-    # Rebuild the exact same architecture used in train.py
-    model = models.resnet18(weights=None)   # no pretrained weights — we load our own
-    model.fc = nn.Linear(model.fc.in_features, NUM_CLASSES)
-
-    # Load the saved weights. Support both formats:
-    #   - a checkpoint dict with a "model_state_dict" key (train.py's format)
-    #   - a raw state_dict saved directly via torch.save(model.state_dict(), ...)
-    checkpoint = torch.load(MODEL_PATH, map_location=DEVICE)
-    if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
-        state_dict = checkpoint["model_state_dict"]
-    else:
-        state_dict = checkpoint
-    model.load_state_dict(state_dict)
-
-    model = model.to(DEVICE)
-    model.eval()   # IMPORTANT: always set eval mode for inference
-
-    _model = model
-    print(f"Model loaded from {MODEL_PATH}")
-    return _model
+    """Load the classifier once and cache it."""
+    global _session
+    if _session is None:
+        if not os.path.isfile(MODEL_PATH):
+            raise FileNotFoundError(
+                f"{MODEL_PATH} not found. Generate it with: python export_onnx.py"
+            )
+        _session = make_session(MODEL_PATH)
+        print(f"Classifier loaded from {MODEL_PATH}")
+    return _session
 
 
 # ─────────────────────────────────────────────
-# GRAD-CAM IMPLEMENTATION
+# PREPROCESSING
 # ─────────────────────────────────────────────
 
-class GradCAM:
+def preprocess(image):
     """
-    Grad-CAM: visualise which image regions the model focuses on.
+    Match get_inference_transforms() step for step: bilinear resize to
+    256x256, centre crop to 224x224, scale to 0-1, ImageNet normalisation.
 
-    How it works:
-    1. Register a "hook" on the last conv layer to capture its output (feature maps)
-    2. Run a forward pass → get prediction
-    3. Run a backward pass for the predicted class → get gradients at that layer
-    4. Weight feature maps by their mean gradient → produce heatmap
+    Returns the model input [1, 3, 224, 224] and the cropped RGB image, so
+    the heatmap can be drawn over exactly the pixels the model saw.
     """
+    resized = image.resize((RESIZE, RESIZE), Image.BILINEAR)
+    offset  = int(round((RESIZE - CROP) / 2.0))
+    cropped = resized.crop((offset, offset, offset + CROP, offset + CROP))
 
-    def __init__(self, model, target_layer):
-        self.model        = model
-        self.target_layer = target_layer
-        self.gradients    = None   # will store gradients from backward pass
-        self.activations  = None   # will store feature maps from forward pass
+    pixels = np.asarray(cropped, dtype=np.float32) / 255.0
+    pixels = (pixels - _MEAN) / _STD
+    model_input = pixels.transpose(2, 0, 1)[np.newaxis].astype(np.float32)
+    return model_input, np.asarray(cropped)
 
-        # Register hooks — these are callbacks that fire during forward/backward
-        self.forward_hook  = target_layer.register_forward_hook(self._save_activation)
-        self.backward_hook = target_layer.register_backward_hook(self._save_gradient)
 
-    def _save_activation(self, module, input, output):
-        """Called automatically during forward pass — saves feature maps."""
-        self.activations = output.detach()
-
-    def _save_gradient(self, module, grad_input, grad_output):
-        """Called automatically during backward pass — saves gradients."""
-        self.gradients = grad_output[0].detach()
-
-    def generate(self, input_tensor, class_idx=None):
-        """
-        Generate a Grad-CAM heatmap for the given input image tensor.
-
-        Args:
-            input_tensor: preprocessed image tensor [1, 3, 224, 224]
-            class_idx:    which class to visualise (None = use predicted class)
-
-        Returns:
-            cam: numpy heatmap array, same size as input image (224x224)
-        """
-        self.model.eval()
-
-        # Forward pass
-        output = self.model(input_tensor)   # shape: [1, num_classes]
-
-        if class_idx is None:
-            class_idx = output.argmax(dim=1).item()   # use predicted class
-
-        # Backward pass — compute gradients only for the predicted class
-        self.model.zero_grad()
-        output[0, class_idx].backward()   # scalar output → single backward pass
-
-        # Pool gradients across spatial dimensions (H, W) → one weight per channel
-        # Shape: [1, C, H, W] → mean over H,W → [1, C, 1, 1]
-        weights = self.gradients.mean(dim=[2, 3], keepdim=True)
-
-        # Weight each feature map (channel) by its pooled gradient
-        # activations shape: [1, C, H, W]
-        cam = (weights * self.activations).sum(dim=1, keepdim=False)   # [1, H, W]
-        cam = cam.squeeze()                                             # [H, W]
-
-        # ReLU: only keep positive contributions (what activated the class)
-        cam = torch.relu(cam).cpu().numpy()
-
-        # Normalise to 0-1 range
-        if cam.max() > 0:
-            cam = cam / cam.max()
-
-        return cam
-
-    def remove_hooks(self):
-        """Clean up hooks when done — prevents memory leaks."""
-        self.forward_hook.remove()
-        self.backward_hook.remove()
+def softmax(logits):
+    shifted = np.exp(logits - logits.max())
+    return shifted / shifted.sum()
 
 
 # ─────────────────────────────────────────────
-# HEATMAP OVERLAY GENERATOR
+# HEATMAP OVERLAY
 # ─────────────────────────────────────────────
 
-def apply_heatmap_overlay(original_image_path, cam, output_path):
+def render_heatmap(cropped_rgb, cam):
     """
-    Overlay the Grad-CAM heatmap on the original retinal image.
+    Blend the 7x7 class activation map over the 224x224 crop the model saw
+    and return it as JPEG bytes (nothing is written to disk, so the app also
+    runs on serverless hosts with a read-only filesystem).
 
-    Args:
-        original_image_path: path to the uploaded image file
-        cam:                 numpy array heatmap (H, W), values 0-1
-        output_path:         where to save the overlaid image
-
-    Returns:
-        output_path: path to the saved heatmap image
+    The map only covers that centre crop, so it is drawn on the crop, not
+    stretched over the whole photo (which would shift every hotspot away
+    from where the model actually looked).
     """
-    # Read original image with OpenCV (returns BGR format)
-    original = cv2.imread(original_image_path)
-    original = cv2.resize(original, (224, 224))
+    cam = cam.astype(np.float32)
+    if cam.max() > 0:
+        cam = cam / cam.max()
+    # Bilinear upscale of the 7x7 map to the crop size.
+    cam = np.asarray(Image.fromarray(cam, mode="F").resize((CROP, CROP), Image.BILINEAR))
 
-    # Resize CAM to match image size (CAM from last conv layer is 7x7)
-    cam_resized = cv2.resize(cam, (224, 224))
+    levels  = np.uint8(np.clip(cam, 0, 1) * 255) / 255.0
+    heatmap = jet_colormap(levels)
+    overlay = np.clip(np.round(0.6 * cropped_rgb + 0.4 * heatmap), 0, 255).astype(np.uint8)
 
-    # Convert CAM to a colourmap (COLORMAP_JET: blue→green→yellow→red)
-    heatmap = cv2.applyColorMap(
-        np.uint8(255 * cam_resized),
-        cv2.COLORMAP_JET
-    )
+    buffer = io.BytesIO()
+    Image.fromarray(overlay).save(buffer, format="JPEG", quality=90)
+    return buffer.getvalue()
 
-    # Blend heatmap with original image (40% heatmap, 60% original)
-    overlay = cv2.addWeighted(original, 0.6, heatmap, 0.4, 0)
 
-    # Save the result
-    cv2.imwrite(output_path, overlay)
-
-    return output_path
+def jet_colormap(values):
+    """
+    The classic "jet" colour scale (blue, cyan, yellow, red) for values in
+    0-1, as uint8 RGB. Matches OpenCV's COLORMAP_JET to within 1 of 255 per
+    channel, without the 136 MB OpenCV dependency on the server.
+    """
+    red   = np.clip(1.5 - np.abs(4 * values - 3), 0, 1)
+    green = np.clip(1.5 - np.abs(4 * values - 2), 0, 1)
+    blue  = np.clip(1.5 - np.abs(4 * values - 1), 0, 1)
+    return np.round(np.stack([red, green, blue], axis=-1) * 255)
 
 
 # ─────────────────────────────────────────────
-# MAIN PREDICTION FUNCTION
-# Called by Flask for every uploaded image
+# MAIN PREDICTION FUNCTION  (called by app.py for every upload)
 # ─────────────────────────────────────────────
 
 def predict(image_path):
     """
     Full inference pipeline for one uploaded image.
 
-    Args:
-        image_path: path to the uploaded retinal image
-
-    Returns:
-        dict with keys:
-            predicted_class  - raw class name, e.g. "Moderate"
-            label            - human-readable name, e.g. "Moderate DR"
-            confidence       - e.g. 87.3  (percentage)
-            all_scores       - dict of class→probability for all 5 classes
-            description      - human-readable severity description
-            color            - hex color for the UI badge, e.g. "#f97316"
-            heatmap_path     - path to the Grad-CAM overlay image
+    Returns a dict with:
+        predicted_class  raw class name, e.g. "Moderate"
+        label            display name, e.g. "Moderate DR"
+        confidence       winning class probability, in percent
+        all_scores       class name -> probability in percent, all 5 classes
+        description      one-sentence clinical description
+        color            hex colour for the UI badge
+        heatmap_jpeg     the heatmap overlay as JPEG bytes
     """
-    model = load_model()
+    session = load_model()
 
-    # ── 1. Load and preprocess the image ──────────────
-    image = Image.open(image_path).convert("RGB")  # ensure 3-channel RGB
+    image = Image.open(image_path).convert("RGB")
+    model_input, cropped_rgb = preprocess(image)
 
-    transform    = get_inference_transforms()
-    input_tensor = transform(image)          # shape: [3, 224, 224]
-    input_tensor = input_tensor.unsqueeze(0) # add batch dim → [1, 3, 224, 224]
-    input_tensor = input_tensor.to(DEVICE)
-    input_tensor.requires_grad_(True)        # needed for Grad-CAM backward pass
-
-    # ── 2. Run prediction ─────────────────────────────
-    with torch.set_grad_enabled(True):       # enable gradients for Grad-CAM
-
-        # Set up Grad-CAM on the last residual block's conv layer
-        # layer4 is the deepest feature extractor in ResNet18
-        grad_cam = GradCAM(model, model.layer4[-1].conv2)
-
-        # Forward pass
-        output = model(input_tensor)         # shape: [1, 5]
-
-        # Convert raw scores (logits) to probabilities using softmax
-        probabilities = torch.softmax(output, dim=1)  # values sum to 1.0
-
-        # Get the winning class and its confidence
-        confidence, pred_idx = probabilities.max(dim=1)
-        pred_idx   = pred_idx.item()         # tensor → Python int
-        confidence = confidence.item() * 100  # 0-1 → percentage
-
-        predicted_class = CLASS_NAMES[pred_idx]
-
-        # ── 3. Generate Grad-CAM heatmap ──────────────
-        cam = grad_cam.generate(input_tensor, class_idx=pred_idx)
-        grad_cam.remove_hooks()
-
-    # ── 4. Build heatmap overlay image ────────────────
-    # Save heatmap next to original image with "_heatmap" suffix
-    base_name    = os.path.splitext(os.path.basename(image_path))[0]
-    heatmap_path = os.path.join(
-        "static", "uploads", f"{base_name}_heatmap.jpg"
-    )
-    apply_heatmap_overlay(image_path, cam, heatmap_path)
-
-    # ── 5. Build all-class probability scores ─────────
-    probs_np   = probabilities.squeeze().detach().cpu().numpy()
-    all_scores = {
-        CLASS_NAMES[i]: round(float(probs_np[i]) * 100, 1)
-        for i in range(NUM_CLASSES)
-    }
+    logits, cams = session.run(None, {"image": model_input})
+    probabilities = softmax(logits[0])
+    pred_idx      = int(probabilities.argmax())
+    predicted     = CLASS_NAMES[pred_idx]
 
     return {
-        "predicted_class": predicted_class,
-        "label":           CLASS_LABELS[predicted_class],
-        "confidence":      round(confidence, 1),
-        "all_scores":      all_scores,
-        "description":     CLASS_DESCRIPTIONS[predicted_class],
-        "color":           CLASS_COLORS[predicted_class],
-        "heatmap_path":    heatmap_path,
+        "predicted_class": predicted,
+        "label":           CLASS_LABELS[predicted],
+        "confidence":      round(float(probabilities[pred_idx]) * 100, 1),
+        "all_scores":      {
+            CLASS_NAMES[i]: round(float(p) * 100, 1)
+            for i, p in enumerate(probabilities)
+        },
+        "description":     CLASS_DESCRIPTIONS[predicted],
+        "color":           CLASS_COLORS[predicted],
+        "heatmap_jpeg":    render_heatmap(cropped_rgb, cams[0, pred_idx]),
     }

@@ -1,60 +1,72 @@
 # app.py
 #
-# Flask web server — the bridge between the frontend (HTML) and
-# the AI model (predict.py).
+# Flask web server: the bridge between the frontend (HTML) and the models
+# (predict.py for grading + heatmap, segmentation/seg_predict.py for
+# hard-exudate segmentation).
 #
-# Run with:   python app.py
-# Then visit: http://localhost:5000
+# Run locally with:   python app.py   then visit http://localhost:5000
+# Deployed on Vercel (vercel.json) or Render (Procfile / render.yaml).
+#
+# The server keeps nothing: each upload is written to a temporary file,
+# analysed, and deleted before the response is sent. The heatmap and the
+# lesion overlay come back inside the JSON as data URLs. This is required on
+# serverless hosts such as Vercel (read-only filesystem, and a follow-up
+# request for a saved image may reach a different instance), and it means
+# visitors' eye photos are never stored.
 
+import base64
 import os
-import uuid
+import tempfile
+
 from flask import Flask, request, render_template, jsonify
 from werkzeug.utils import secure_filename
 
-from predict import predict
+from predict import predict, load_model
 
-# Exudate segmentation is a best-effort add-on: if the package, its
-# dependencies, or the checkpoint aren't available, the app must still
-# work with classifier + Grad-CAM only. Guard the import itself, not just
-# calls to it — a missing dependency at import time would otherwise crash
-# the whole app before it even starts.
+# Exudate segmentation is a best-effort add-on: if its dependencies or model
+# file are missing, the app must still work with classifier + heatmap only.
+# Guard the import itself, so a failure here cannot stop the app starting.
 try:
     from segmentation.seg_predict import segment_exudates
 except Exception as e:
-    print(f"Segmentation feature unavailable ({e}) — running classifier-only.")
+    print(f"Segmentation feature unavailable ({e}): running classifier-only.")
 
-    def segment_exudates(image_path, output_path):
+    def segment_exudates(image_path):
         return None
 
 # ─────────────────────────────────────────────
 # APP CONFIGURATION
 # ─────────────────────────────────────────────
 
-app = Flask(__name__)
+# Static files live in public/static/: Vercel serves public/ from its CDN at
+# the same /static/... URLs, and Flask serves that folder when running
+# locally or on Render.
+PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+app = Flask(
+    __name__,
+    static_folder=os.path.join(PROJECT_ROOT, "public", "static"),
+    static_url_path="/static",
+)
 
-# Where uploaded images are stored temporarily
-UPLOAD_FOLDER   = os.path.join("static", "uploads")
-app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
-
-# Only allow image file types — security measure
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "bmp", "tiff"}
 
-# Max upload size: 16MB
+# The browser shrinks photos before uploading (templates/index.html), so
+# real uploads are small. Vercel's free plan rejects request bodies above
+# 4.5 MB before they reach this app; this limit covers local and Render use.
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024
 
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)   # create folder if missing
+# Load the classifier once at startup instead of inside the first request,
+# so the first visitor does not wait for it and an out-of-memory failure
+# shows up in the deploy logs rather than as an error for a visitor.
+load_model()
 
 
 def allowed_file(filename):
-    """
-    Check that the uploaded file has an allowed extension.
-    'secure_filename' already strips dangerous characters —
-    this adds a content-type check on top.
-    """
-    return (
-        "." in filename and
-        filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
-    )
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
+
+def jpeg_data_url(jpeg_bytes):
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg_bytes).decode("ascii")
 
 
 # ─────────────────────────────────────────────
@@ -63,67 +75,44 @@ def allowed_file(filename):
 
 @app.route("/")
 def index():
-    """
-    Serve the main HTML page.
-    Flask looks for templates in the 'templates/' folder automatically.
-    """
     return render_template("index.html")
 
 
 @app.route("/predict", methods=["POST"])
 def predict_route():
     """
-    Handle image upload and return prediction results.
-
-    Expects: multipart/form-data POST with a file field named "file"
-    Returns: JSON with prediction, confidence, scores, heatmap path
+    Expects: multipart/form-data POST with a file field named "file".
+    Returns: JSON with the grade, confidence, class scores, the heatmap and
+    (if segmentation is available) the lesion overlay as data URLs.
     """
-
-    # ── Validate: file was sent ────────────────────────
     if "file" not in request.files:
         return jsonify({"error": "No file uploaded"}), 400
 
     file = request.files["file"]
-
-    # ── Validate: file has a name ──────────────────────
     if file.filename == "":
         return jsonify({"error": "No file selected"}), 400
-
-    # ── Validate: file type is allowed ────────────────
     if not allowed_file(file.filename):
         return jsonify({
-            "error": f"File type not allowed. Use: {', '.join(ALLOWED_EXTENSIONS)}"
+            "error": f"File type not allowed. Use: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
         }), 400
 
-    # ── Save the file ──────────────────────────────────
-    # secure_filename strips dangerous characters (e.g. "../../../etc/passwd")
-    original_name = secure_filename(file.filename)
-    # Prefix with UUID to prevent filename collisions between users
-    unique_name   = f"{uuid.uuid4().hex}_{original_name}"
-    save_path     = os.path.join(app.config["UPLOAD_FOLDER"], unique_name)
-    file.save(save_path)
+    suffix = os.path.splitext(secure_filename(file.filename))[1] or ".img"
+    fd, temp_path = tempfile.mkstemp(suffix=suffix)   # in /tmp, writable on Vercel
+    os.close(fd)
 
-    # ── Run prediction ─────────────────────────────────
     try:
-        result = predict(save_path)
+        file.save(temp_path)
+        result = predict(temp_path)
 
-        # Make heatmap path relative to static/ for the browser
-        heatmap_url = "/" + result["heatmap_path"].replace("\\", "/")
-        uploaded_url = f"/static/uploads/{unique_name}"
-
-        # ── Exudate segmentation (best-effort) ─────────
-        # Never let a segmentation failure break the classifier response —
-        # this is wrapped in its own try/except on top of segment_exudates()
-        # already returning None instead of raising, as defense in depth.
+        # Segmentation is best-effort: segment_exudates() already returns
+        # None instead of raising; this try/except is defence in depth.
         exudate_overlay_url = None
         lesion_area_pct = None
         try:
-            base_name = os.path.splitext(unique_name)[0]
-            exudate_path = os.path.join(app.config["UPLOAD_FOLDER"], f"{base_name}_exudates.jpg")
-            seg_result = segment_exudates(save_path, exudate_path)
-            if seg_result is not None:
-                exudate_overlay_url = "/" + seg_result["overlay_path"].replace("\\", "/")
-                lesion_area_pct = seg_result["lesion_area_pct"]
+            seg = segment_exudates(temp_path)
+            if seg is not None:
+                exudate_overlay_url = jpeg_data_url(seg["overlay_jpeg"])
+                lesion_area_pct = seg["lesion_area_pct"]
         except Exception as e:
             print(f"Segmentation error (ignored, classifier results still returned): {e}")
 
@@ -135,22 +124,26 @@ def predict_route():
             "all_scores":          result["all_scores"],
             "description":         result["description"],
             "color":               result["color"],
-            "heatmap_url":         heatmap_url,
-            "uploaded_url":        uploaded_url,
+            "heatmap_url":         jpeg_data_url(result["heatmap_jpeg"]),
             "exudate_overlay_url": exudate_overlay_url,
             "lesion_area_pct":     lesion_area_pct,
         })
 
     except Exception as e:
-        # Return the error message to help with debugging
-        return jsonify({"error": str(e)}), 500
+        # Full detail goes to the server log; visitors get a plain message.
+        app.logger.exception("Prediction failed: %s", e)
+        return jsonify({"error": "Could not analyse this image. Please try a different retinal photo."}), 500
+
+    finally:
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
 
 
 @app.route("/health")
 def health():
-    """
-    Health check endpoint — used by Render to confirm the server is alive.
-    """
+    """Health check endpoint."""
     return jsonify({"status": "ok", "model": "retina-ai-detection"})
 
 
@@ -159,6 +152,6 @@ def health():
 # ─────────────────────────────────────────────
 
 if __name__ == "__main__":
-    # debug=True: auto-reload on code changes, show detailed errors
-    # Set debug=False in production
+    # debug=True: auto-reload on code changes. Not used in production,
+    # where gunicorn (Render) or Vercel runs the app.
     app.run(debug=True, host="0.0.0.0", port=5000)

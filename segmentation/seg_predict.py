@@ -1,166 +1,154 @@
 # segmentation/seg_predict.py
 #
-# Inference-only wrapper around the Hard Exudate U-Net, for use by the Flask
-# app (app.py). Mirrors predict.py's module-level singleton pattern for the
-# classifier: load once, cache, never reload per request.
+# Inference-only wrapper around the hard-exudate U-Net, for use by the Flask
+# app (app.py). Served with ONNX Runtime, like the classifier in predict.py,
+# so the web server never has to import PyTorch. model/exudate_unet.onnx is
+# generated from model/exudate_unet_fold4.pth by export_onnx.py.
 #
-# This entire feature is best-effort and MUST NOT break the existing
-# classifier + Grad-CAM app if segmentation is disabled, the checkpoint is
-# missing, or anything here raises. Every public function returns None
-# instead of raising when segmentation isn't available.
+# This feature is best-effort and MUST NOT break the classifier + heatmap
+# app if segmentation is disabled, the model file is missing, or anything
+# here fails. Every public function returns None instead of raising.
 
+import io
 import os
 from pathlib import Path
 
 import numpy as np
-import torch
+import onnxruntime as ort
 from PIL import Image
-from torchvision import transforms
-
-try:
-    # Normal case: imported as a package from app.py at the project root
-    # (`from segmentation.seg_predict import segment_exudates`).
-    from segmentation.seg_model import build_unet
-except ImportError:
-    # Fallback: running this file directly as a script from inside
-    # segmentation/ (sys.path[0] is the segmentation/ folder itself, so the
-    # "segmentation" package name isn't visible — import the sibling module
-    # by its bare name instead).
-    from seg_model import build_unet
 
 # ─────────────────────────────────────────────
 # CONFIGURATION
 # ─────────────────────────────────────────────
 
-IMAGE_SIZE = 512
+# The input size is read from the model file when it loads (512 for the
+# original model, 1024 for one retrained on Kaggle), so a retrained model
+# drops in without code changes. 512 is only the fallback.
+DEFAULT_IMAGE_SIZE = 512
+_image_size = DEFAULT_IMAGE_SIZE
 
-# Same ImageNet stats used throughout the segmentation pipeline
-# (seg_dataset.py) — duplicated here rather than imported, so this module
-# doesn't depend on import context (see the try/except above).
-IMAGENET_MEAN = [0.485, 0.456, 0.406]
-IMAGENET_STD  = [0.229, 0.224, 0.225]
+# Same ImageNet statistics as the training pipeline (seg_dataset.py).
+IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+IMAGENET_STD  = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CHECKPOINT_PATH = PROJECT_ROOT / "model" / "exudate_unet_fold4.pth"
+MODEL_PATH   = PROJECT_ROOT / "model" / "exudate_unet.onnx"
 
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-# Semi-transparent orange (splits the difference between "red" and
-# "yellow") for the lesion overlay — visually distinct from the Grad-CAM's
-# blue-green-yellow-red JET colormap.
-OVERLAY_COLOR = np.array([1.0, 0.647, 0.0])
+# Semi-transparent orange for the lesion overlay, visually distinct from
+# the heatmap's blue-green-yellow-red colour map.
+OVERLAY_COLOR = (255, 165, 0)
 OVERLAY_ALPHA = 0.45
 
-_IMAGE_TRANSFORM = transforms.Compose([
-    transforms.Resize((IMAGE_SIZE, IMAGE_SIZE), interpolation=transforms.InterpolationMode.BILINEAR),
-    transforms.ToTensor(),
-    transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
-])
+# The overlay is written at most this many pixels on its long side. Fundus
+# cameras produce photos around 4288x2848; building a full-resolution
+# overlay in floating point took about 780 MB for one such photo, which on
+# its own exceeds the free server's 512 MB. Nobody views it larger than a
+# browser panel, and the lesion area is measured on the model-size mask anyway.
+MAX_OVERLAY_SIDE = 1024
 
 
 # ─────────────────────────────────────────────
-# MODEL LOADER  (singleton pattern, same as predict.py)
+# MODEL LOADER  (load once, reuse for every request)
 # ─────────────────────────────────────────────
 
-_seg_model = None
-_seg_load_attempted = False
+_session = None
+_load_attempted = False
 
 
 def load_seg_model():
     """
-    Load the Hard Exudate U-Net once and cache it. Returns None (never
-    raises) if:
+    Load the U-Net once and cache it. Returns None (never raises) if
       - ENABLE_SEGMENTATION is set to anything other than "true"
-      - the checkpoint file is missing
-      - loading the checkpoint fails for any reason
-    A None result is also cached, so a disabled/missing/broken model is
-    only checked once per process, not on every request.
+      - the model file is missing
+      - loading fails for any reason
+    The None result is cached too, so the check runs once per process.
     """
-    global _seg_model, _seg_load_attempted
+    global _session, _load_attempted, _image_size
 
-    if _seg_load_attempted:
-        return _seg_model
-
-    _seg_load_attempted = True
+    if _load_attempted:
+        return _session
+    _load_attempted = True
 
     enabled = os.environ.get("ENABLE_SEGMENTATION", "true").strip().lower() == "true"
     if not enabled:
-        print("Segmentation disabled (ENABLE_SEGMENTATION != true) — classifier-only mode.")
+        print("Segmentation disabled (ENABLE_SEGMENTATION != true): classifier-only mode.")
         return None
 
-    if not CHECKPOINT_PATH.is_file():
-        print(f"Segmentation checkpoint not found at {CHECKPOINT_PATH} — classifier-only mode.")
+    if not MODEL_PATH.is_file():
+        print(f"Segmentation model not found at {MODEL_PATH}: classifier-only mode. "
+              f"Generate it with: python export_onnx.py")
         return None
 
     try:
-        model = build_unet().to(DEVICE)
-        checkpoint = torch.load(CHECKPOINT_PATH, map_location=DEVICE)
-        if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
-            state_dict = checkpoint["model_state_dict"]
-        else:
-            state_dict = checkpoint
-        model.load_state_dict(state_dict)
-        model.eval()
-        _seg_model = model
-        print(f"Segmentation model loaded from {CHECKPOINT_PATH} (device={DEVICE})")
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = 1       # the free instance has 0.1 CPU
+        opts.inter_op_num_threads = 1
+        opts.enable_cpu_mem_arena = False   # lower peak memory on a 512 MB box
+        _session = ort.InferenceSession(str(MODEL_PATH), opts,
+                                        providers=["CPUExecutionProvider"])
+        height = _session.get_inputs()[0].shape[2]
+        _image_size = height if isinstance(height, int) and height > 0 else DEFAULT_IMAGE_SIZE
+        print(f"Segmentation model loaded from {MODEL_PATH} ({_image_size}x{_image_size} input)")
     except Exception as e:
-        print(f"Failed to load segmentation model ({e}) — classifier-only mode.")
-        _seg_model = None
+        print(f"Failed to load segmentation model ({e}): classifier-only mode.")
+        _session = None
 
-    return _seg_model
+    return _session
 
 
 # ─────────────────────────────────────────────
 # INFERENCE + OVERLAY
 # ─────────────────────────────────────────────
 
-def segment_exudates(image_path, output_path):
+def segment_exudates(image_path):
     """
-    Run Hard Exudate segmentation on one image and write an overlay to
-    output_path.
+    Run hard-exudate segmentation on one image.
 
-    Returns {"overlay_path": output_path, "lesion_area_pct": float} on
-    success, or None if segmentation is disabled/unavailable, or if
-    anything goes wrong — this function never raises, since a broken
-    segmentation step must not break the classifier response.
+    Returns {"overlay_jpeg": bytes, "lesion_area_pct": float} on success,
+    or None if segmentation is disabled or unavailable, or if anything goes
+    wrong. Never raises, and writes nothing to disk, so the app also runs on
+    serverless hosts with a read-only filesystem.
     """
-    model = load_seg_model()
-    if model is None:
+    session = load_seg_model()
+    if session is None:
         return None
 
     try:
         image = Image.open(image_path).convert("RGB")
-        original_size = image.size   # (W, H) — overlay is written at original resolution
 
-        input_tensor = _IMAGE_TRANSFORM(image).unsqueeze(0).to(DEVICE)
+        # Same preprocessing as training: bilinear resize to the model's
+        # square input size, scale to 0-1, ImageNet normalisation.
+        small  = image.resize((_image_size, _image_size), Image.BILINEAR)
+        pixels = (np.asarray(small, dtype=np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD
+        model_input = pixels.transpose(2, 0, 1)[np.newaxis].astype(np.float32)
 
-        with torch.no_grad():
-            logits = model(input_tensor)
-            probs = torch.sigmoid(logits)
-            pred_mask_small = (probs > 0.5).float().squeeze(0).squeeze(0).cpu().numpy()  # [512,512]
+        logits = session.run(None, {"image": model_input})[0][0, 0]   # [size, size]
+        # sigmoid(logit) > 0.5 is the same test as logit > 0
+        pred_mask_small = (logits > 0).astype(np.float32)
 
         lesion_area_pct = float(pred_mask_small.mean() * 100)
 
-        # Resize the binary mask back up to the original resolution with
-        # NEAREST — never blur a mask, same rule as the training pipeline.
+        # Display copy of the photo, capped in size, aspect ratio kept.
+        display = image.copy()
+        display.thumbnail((MAX_OVERLAY_SIDE, MAX_OVERLAY_SIDE), Image.BILINEAR)
+
+        # Resize the binary mask to the display size with NEAREST, never
+        # blur a mask (same rule as the training pipeline).
         mask_img = Image.fromarray((pred_mask_small * 255).astype(np.uint8))
-        mask_resized = mask_img.resize(original_size, resample=Image.Resampling.NEAREST)
-        mask_full = np.array(mask_resized) > 0
+        mask_display = mask_img.resize(display.size, resample=Image.NEAREST)
 
-        # Semi-transparent overlay on the original (not resized) fundus image
-        original_np = np.array(image).astype(np.float32) / 255.0
-        mask_3d = mask_full[:, :, None].astype(np.float32)
-        overlay = original_np * (1 - mask_3d * OVERLAY_ALPHA) + OVERLAY_COLOR * (mask_3d * OVERLAY_ALPHA)
+        # Inside the mask: photo * (1 - alpha) + orange * alpha. Outside: photo.
+        tinted  = Image.blend(display, Image.new("RGB", display.size, OVERLAY_COLOR), OVERLAY_ALPHA)
+        overlay = Image.composite(tinted, display, mask_display)
 
-        overlay_img = Image.fromarray((overlay * 255).astype(np.uint8))
-        os.makedirs(os.path.dirname(output_path), exist_ok=True)
-        overlay_img.save(output_path, quality=90)
+        buffer = io.BytesIO()
+        overlay.save(buffer, format="JPEG", quality=90)
 
         return {
-            "overlay_path": output_path,
+            "overlay_jpeg":    buffer.getvalue(),
             "lesion_area_pct": round(lesion_area_pct, 2),
         }
 
     except Exception as e:
-        print(f"Segmentation inference failed for {image_path} ({e}) — skipping.")
+        print(f"Segmentation inference failed for {image_path} ({e}): skipping.")
         return None

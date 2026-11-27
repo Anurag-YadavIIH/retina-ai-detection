@@ -8,16 +8,21 @@
 import segmentation_models_pytorch as smp
 
 
-def build_unet():
+def build_unet(pretrained=True):
     """
-    U-Net, ResNet34 encoder pretrained on ImageNet, single-channel output
-    (binary hard-exudate mask). No activation — sigmoid is applied inside
-    the loss (BCEWithLogitsLoss/DiceLoss) or explicitly at inference time,
-    not baked into the model, so raw logits stay numerically stable.
+    U-Net, ResNet34 encoder, single-channel output (binary hard-exudate
+    mask). No activation — sigmoid is applied inside the loss
+    (BCEWithLogitsLoss/DiceLoss) or explicitly at inference time, not baked
+    into the model, so raw logits stay numerically stable.
+
+    pretrained=True downloads ImageNet encoder weights (~85 MB) and is what
+    training wants. Inference must pass pretrained=False: the trained
+    checkpoint overwrites every weight anyway, so the download only costs
+    startup time, memory and a network dependency on the server.
     """
     model = smp.Unet(
         encoder_name="resnet34",
-        encoder_weights="imagenet",
+        encoder_weights="imagenet" if pretrained else None,
         in_channels=3,
         classes=1,
         activation=None,

@@ -209,6 +209,38 @@
     resetBtn.addEventListener("click", resetToUpload);
     newAnalysisBtn.addEventListener("click", resetToUpload);
 
+    // ── SHRINK LARGE PHOTOS BEFORE UPLOAD ──────────────────
+    // Fundus cameras produce photos of several megabytes. Hosting limits
+    // (4.5 MB per request on Vercel's free plan) and mobile connections both
+    // favour smaller uploads, and the models resize to 256 and 512 pixels
+    // anyway. Small images are sent untouched.
+    async function shrinkForUpload(file, maxSide = 2048) {
+      try {
+        const bitmap = await createImageBitmap(file);
+        const longSide = Math.max(bitmap.width, bitmap.height);
+        if (longSide <= maxSide && file.size < 4 * 1024 * 1024) {
+          bitmap.close();
+          return file;
+        }
+        const scale  = Math.min(1, maxSide / longSide);
+        const canvas = document.createElement("canvas");
+        canvas.width  = Math.round(bitmap.width * scale);
+        canvas.height = Math.round(bitmap.height * scale);
+        const ctx = canvas.getContext("2d");
+        // High-quality resampling: the default fast resize can alias small
+        // bright lesions such as hard exudates.
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bitmap.close();
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.92));
+        if (!blob) return file;
+        return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+      } catch (err) {
+        return file;   // formats the browser cannot decode (e.g. TIFF) are sent as they are
+      }
+    }
+
     // ── SUBMIT / ANALYSE ───────────────────────────────────
     analyzeBtn.addEventListener("click", async () => {
       if (!selectedFile) return;
@@ -220,13 +252,19 @@
 
       // Build form data (same format as an HTML form submit)
       const formData = new FormData();
-      formData.append("file", selectedFile);
+      formData.append("file", await shrinkForUpload(selectedFile));
 
       try {
         const response = await fetch("/predict", {
           method: "POST",
           body:   formData,
         });
+
+        if (response.status === 413) {
+          alert("This image is too large to upload. Please try a smaller photo.");
+          resetToUpload();
+          return;
+        }
 
         const data = await response.json();
 
@@ -267,7 +305,9 @@
         data.description;
 
       // Images
-      document.getElementById("result-original").src = data.uploaded_url;
+      // The original comes from the browser's own preview: the server keeps
+      // no copy of uploaded photos.
+      document.getElementById("result-original").src = previewImg.src;
       document.getElementById("result-heatmap").src  = data.heatmap_url;
 
       // Exudate segmentation — hide the panel gracefully if unavailable

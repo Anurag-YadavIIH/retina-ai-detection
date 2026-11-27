@@ -17,9 +17,12 @@ __pycache__/
 # Trained models
 model/*.pth
 
-# Uploaded images
-static/uploads/*
-!static/uploads/.gitkeep
+# Uploaded images (no longer written by the app; kept ignored for old local copies)
+static/uploads/
+public/static/uploads/
+
+# Vercel CLI
+.vercel/
 
 # Jupyter checkpoints
 .ipynb_checkpoints/

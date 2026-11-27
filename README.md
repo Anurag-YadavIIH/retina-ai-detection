@@ -5,7 +5,8 @@ fundus images: **diabetic retinopathy (DR) severity grading** with Grad-CAM
 explainability, and **hard-exudate lesion segmentation**.
 
 ![Python](https://img.shields.io/badge/Python-3.10-blue)
-![PyTorch](https://img.shields.io/badge/PyTorch-2.1-red)
+![PyTorch](https://img.shields.io/badge/PyTorch-training-red)
+![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-serving-blue)
 ![Flask](https://img.shields.io/badge/Flask-3.0-green)
 ![License](https://img.shields.io/badge/License-MIT-yellow)
 
@@ -13,25 +14,25 @@ explainability, and **hard-exudate lesion segmentation**.
 
 [retina-ai-detection.onrender.com](https://retina-ai-detection.onrender.com)
 
-**Note:** the deployed demo may lag behind this repo until it's redeployed.
-Segmentation in particular needs `segmentation-models-pytorch` (just added to
-`requirements.txt`) and the `model/exudate_unet_fold4.pth` checkpoint to be
-present on the server — until a fresh deploy picks those up, the live demo
-may only show DR grading + Grad-CAM, with the segmentation panel silently
-absent (by design — see [Segmentation feature flag](#segmentation-feature-flag)).
+Both models are served with ONNX Runtime rather than PyTorch. The server
+peaks at about 425 MB with a full-size fundus photo, against more than 1 GB
+when it served the same models with PyTorch (see
+[Serving](#serving-why-onnx-runtime)), so the app fits free hosting tiers.
+It keeps no uploaded images: each photo is analysed from a temporary file
+that is deleted before the response is sent.
+
+The same code deploys to Vercel (`vercel.json`) or Render (`Procfile`,
+`render.yaml`); see [Deployment](#deployment).
 
 ---
 
 ## Sample Retina Images
 
-Healthy Retina:
-https://retina-ai-detection.onrender.com/static/sample_images/Healthy.png
+Download one and upload it to the demo:
 
-Mild Diabetic Retinopathy:
-https://retina-ai-detection.onrender.com/static/sample_images/Mild.png
-
-Severe Diabetic Retinopathy:
-https://retina-ai-detection.onrender.com/static/sample_images/Severe.png
+- [Healthy retina](public/static/sample_images/Healthy.png)
+- [Mild diabetic retinopathy](public/static/sample_images/Mild.png)
+- [Severe diabetic retinopathy](public/static/sample_images/Severe.png)
 
 ## Overview
 
@@ -78,16 +79,18 @@ User uploads image
 Flask backend (app.py)
       │
       ▼
-Preprocessing pipeline (utils/preprocess.py)
-  - Resize to 224×224
+Preprocessing (predict.py, same steps as utils/preprocess.py)
+  - Resize to 256×256, centre-crop 224×224
   - ImageNet normalisation
       │
       ▼
-ResNet18 (transfer learning, fine-tuned final layer)
+ResNet18 (transfer learning), served with ONNX Runtime
       │
       ├── Softmax → class probabilities + confidence
       │
-      └── Grad-CAM → heatmap overlay
+      └── Class activation map, computed in the same forward pass
+          (equal to Grad-CAM at the last ResNet block) → heatmap
+          drawn over the 224×224 crop the model actually saw
             │
             ▼
      Results rendered in browser
@@ -103,29 +106,30 @@ segmentation/seg_predict.py
   - Resize to 512×512 (bilinear), ImageNet normalisation
       │
       ▼
-U-Net, ResNet34 encoder (segmentation_models_pytorch)
+U-Net, ResNet34 encoder, served with ONNX Runtime
       │
       ▼
-Sigmoid + threshold 0.5 → binary mask
+Sigmoid + threshold 0.5 → binary mask → lesion area %
       │
       ▼
-Resize mask back to original resolution (nearest-neighbor — never
-blur a binary mask) → semi-transparent overlay + lesion area %
+Resize mask to the display image, at most 1024 px on its long side
+(nearest-neighbour, never blur a binary mask) → semi-transparent overlay
 ```
 
 ## Tech Stack
 
 | Component | Technology |
 |---|---|
-| DR classifier | ResNet18 (transfer learning, ImageNet), PyTorch 2.1 |
-| Explainability | Grad-CAM |
+| DR classifier | ResNet18 (transfer learning, ImageNet), trained in PyTorch |
+| Explainability | Grad-CAM, computed in-graph as a class activation map |
+| Serving | ONNX Runtime 1.22 (models exported by `export_onnx.py`) |
 | Segmentation model | U-Net, ResNet34 encoder (`segmentation-models-pytorch`) |
 | Web framework | Flask 3.0 |
 | Image processing | OpenCV, Pillow |
 | Frontend | HTML5, CSS3, vanilla JavaScript |
-| Classifier dataset | Kaggle Diabetic Retinopathy (3662 images) |
+| Classifier dataset | Kaggle Diabetic Retinopathy (2,750 images) |
 | Segmentation dataset | IDRiD Segmentation subset (81 images, hard exudates) |
-| Deployment | Render (free tier) |
+| Deployment | Vercel or Render (free tiers) |
 
 ## Classifier Results
 
@@ -168,7 +172,7 @@ operating threshold was chosen to hit at least 90% sensitivity.
 | Operating threshold | 0.519 |
 | Referable-DR prevalence (val set) | 49.6% |
 
-![ROC and PR curves (weighted model)](static/roc_pr_curves_weighted.png)
+![ROC and PR curves (weighted model)](public/static/roc_pr_curves_weighted.png)
 
 ### Ordinal grading performance (deployed model: weighted)
 
@@ -192,7 +196,7 @@ in [`utils/preprocess.py`](utils/preprocess.py) about `CLASS_NAMES`.
 | Severe DR | 0.203 | 0.293 | 0.240 | 41 |
 | Proliferative DR | 0.500 | 0.135 | 0.212 | 52 |
 
-![Confusion matrix (weighted model)](static/confusion_matrix_weighted.png)
+![Confusion matrix (weighted model)](public/static/confusion_matrix_weighted.png)
 
 **Honest take:** class-weighting fixed the worst failure (Severe DR going
 completely undetected) but didn't make the model uniformly better — it's a
@@ -239,6 +243,32 @@ model is the one deployed, despite losing on the aggregate numbers.
 | Training epochs | 10 |
 | Model size | ~45 MB |
 | Inference time | ~0.3s (CPU) |
+
+### Data quality check: duplicates in the Kaggle dataset
+
+The Kaggle dataset contains repeated images, which can leak between the
+training and validation splits and quietly inflate results. Checking every
+image for pixel-identical copies found:
+
+- **101 groups of duplicates** (110 duplicate pairs) among the 2,750 images.
+- **25 validation images have an identical copy in the training split.**
+- **21 groups (43 images) where identical images carry different grades**,
+  mostly Moderate vs Proliferative (7) and Moderate vs Severe (5). No model
+  can get all of these right, and they sit in exactly the weakest classes.
+
+To measure the effect, the deployed model was re-scored with the 25 leaked
+validation images removed:
+
+| Metric | Reported (550 images) | Leak-free (525 images) |
+|---|---|---|
+| Quadratic-weighted kappa | 0.653 | 0.673 |
+| Overall accuracy | 63.3% | 64.6% |
+| Severe DR F1 | 0.240 | 0.247 |
+
+The leak did **not** inflate the reported numbers; they are slightly
+conservative. With only the final layer trained, the model has too little
+capacity to memorise individual photos, and it got only 9 of the 25 leaked
+images right.
 
 ## Segmentation Results
 
@@ -306,8 +336,12 @@ handles both encodings — see the comment in `IDRiDExudateDataset.__getitem__`.
 
 ## Limitations
 
-- **Classifier:** trained on ~3662 images; Severe and Proliferative DR
-  remain the weakest classes even after class weighting (see above).
+- **Classifier:** trained on 2,750 images; Severe and Proliferative DR
+  remain the weakest classes even after class weighting (see above). The
+  dataset has duplicate images, some with conflicting grades (see
+  [Data quality check](#data-quality-check-duplicates-in-the-kaggle-dataset)).
+  Classifier metrics come from the validation split that also picked the
+  best epoch, so there is no separate untouched test set for the classifier.
 - **Segmentation:** only 54 training images total; hard exudates only (does
   not detect microaneurysms, haemorrhages, or soft exudates); 512×512
   input resolution was chosen to fit a 4GB GPU (GTX 1050), which limits
@@ -328,8 +362,12 @@ python -m venv venv
 source venv/bin/activate        # Mac/Linux
 venv\Scripts\activate           # Windows
 
-# 3. Install dependencies (includes segmentation-models-pytorch)
+# 3. Install dependencies
+#    Web app only (ONNX Runtime, same as the server; no PyTorch needed):
 pip install -r requirements.txt
+#    To train, evaluate or export models, add the dev requirements. For GPU
+#    training, install a CUDA build of PyTorch from pytorch.org first, then:
+pip install -r requirements-dev.txt
 
 # 4. Download the DR classification dataset (requires Kaggle API key)
 kaggle datasets download -d sachinkumar413/diabetic-retinopathy-dataset
@@ -338,9 +376,16 @@ unzip diabetic-retinopathy-dataset.zip -d dataset/
 # 5. Train the classifier
 python train.py
 
-# 6. Run the web app
+# 6. Export the trained models to ONNX for the web app
+#    (checks the ONNX outputs against PyTorch before writing them)
+python export_onnx.py
+
+# 7. Run the web app
 python app.py
 # Visit http://localhost:5000
+
+# 8. Run the tests
+python -m pytest -q
 ```
 
 ### Segmentation setup (optional)
@@ -362,10 +407,10 @@ python app.py
    ```bash
    python segmentation/seg_evaluate_test.py
    ```
-5. `app.py` loads `model/exudate_unet_fold4.pth` by default (the
-   best-performing fold from this project's own run — edit
-   `CHECKPOINT_PATH` in `segmentation/seg_predict.py` if your best fold
-   differs).
+5. Run `python export_onnx.py`. It converts `model/exudate_unet_fold4.pth`
+   (the best fold from this project's own run) into
+   `model/exudate_unet.onnx`, which the app serves. If your best fold
+   differs, change `UNET_PTH` in `export_onnx.py`.
 
 #### Segmentation feature flag
 
@@ -381,12 +426,39 @@ ENABLE_SEGMENTATION=false python app.py
 ```
 
 Segmentation also disables itself automatically (no crash, no broken UI) if
-the checkpoint file is missing or loading/inference raises for any reason.
+the model file is missing or loading/inference raises for any reason.
+
+## Serving: why ONNX Runtime
+
+The free hosting tier has 512 MB of RAM. Serving with PyTorch did not fit:
+importing PyTorch alone took most of it, and the first prediction crashed the
+server. The trained models are therefore exported to ONNX and served with
+ONNX Runtime. Measured on the same machine under the production gunicorn
+command, with a full-size 4288×2848 fundus photo:
+
+| Serving setup | Peak memory |
+|---|---|
+| PyTorch, both models | over 1 GB |
+| ONNX Runtime, both models | about 425 MB |
+| ONNX Runtime, classifier only | about 280 MB |
+
+`export_onnx.py` checks that the ONNX models reproduce PyTorch before it
+writes them (identical predicted classes, logits within 1e-6, 100% of mask
+pixels agreeing).
+
+**The heatmap is computed without gradients.** ResNet18 ends in global
+average pooling and one linear layer, so the gradient of a class score with
+respect to the last block's feature maps is the same at every position: that
+class's linear-layer weight divided by the map size. Grad-CAM at that layer
+therefore reduces exactly to the class activation map
+`relu(sum_k w[c, k] * A_k)`, which `export_onnx.py` builds into the exported
+model. The export checks it against a gradient-based Grad-CAM (they agree to
+within 2e-6 after normalisation).
 
 ## Datasets
 
 - **DR classification:** [Kaggle Diabetic Retinopathy Dataset](https://www.kaggle.com/datasets/sachinkumar413/diabetic-retinopathy-dataset)
-  by Sachin Kumar. 3662 retinal fundus images across 5 severity classes.
+  by Sachin Kumar. 2,750 retinal fundus images across 5 severity classes.
 - **Hard-exudate segmentation:** [IDRiD](https://idrid.grand-challenge.org/)
   ("A. Segmentation" subset) — 81 fundus images (54 train / 27 test) with
   pixel-level lesion annotations. This project uses the Hard Exudates
@@ -398,11 +470,16 @@ the checkpoint file is missing or loading/inference raises for any reason.
 retina-ai-detection/
 ├── app.py                     Flask web server
 ├── train.py                   Classifier training pipeline (weighted loss)
-├── predict.py                 Classifier inference + Grad-CAM
+├── predict.py                 Classifier inference + heatmap (ONNX Runtime)
 ├── evaluate.py                Classifier evaluation (referable-DR, kappa, etc.)
-├── requirements.txt           Python dependencies
+├── export_onnx.py             Exports and verifies the ONNX models the app serves
+├── requirements.txt           Web app dependencies (no PyTorch)
+├── requirements-dev.txt       Training, evaluation, export and test dependencies
+├── tests/
+│   └── test_smoke.py          End-to-end test of the web app
 ├── utils/
-│   └── preprocess.py          Classifier image transforms, class metadata
+│   ├── class_info.py          Class names, labels, colours (no PyTorch import)
+│   └── preprocess.py          Classifier image transforms (training/evaluation)
 ├── segmentation/
 │   ├── seg_dataset.py         IDRiDExudateDataset
 │   ├── seg_model.py           U-Net builder (segmentation_models_pytorch)
@@ -410,16 +487,38 @@ retina-ai-detection/
 │   ├── seg_train.py           Single-split trainer + shared training loop
 │   ├── seg_train_kfold.py     5-fold cross-validation trainer
 │   ├── seg_evaluate_test.py   Final held-out test evaluation
-│   └── seg_predict.py         Flask inference wrapper (cached model, feature flag)
+│   └── seg_predict.py         Web app inference (ONNX Runtime, feature flag)
 ├── templates/
 │   └── index.html             Web interface (3-panel results: original / Grad-CAM / exudates)
-├── static/
-│   └── style.css               Stylesheet
+├── public/static/             Stylesheet, sample images, result figures
+│                              (served by Vercel's CDN, or by Flask locally)
+├── vercel.json                Vercel function settings
+├── Procfile, render.yaml      Render settings
 └── model/
-    ├── retina_model.pth              Baseline classifier (not in repo)
-    ├── retina_model_weighted.pth     Deployed classifier, class-weighted (not in repo)
-    └── exudate_unet_fold4.pth        Deployed segmentation model (in repo)
+    ├── retina_model.pth              Baseline classifier
+    ├── retina_model_weighted.pth     Class-weighted classifier (deployed)
+    ├── exudate_unet_fold4.pth        Segmentation model (deployed)
+    ├── classifier_cam.onnx           Served classifier, exported from the weighted model
+    └── exudate_unet.onnx             Served segmentation model, exported from fold 4
 ```
+
+## Deployment
+
+**Vercel (recommended):** 1 vCPU and 2 GB of memory on the free plan, and
+cold starts of a few seconds.
+
+1. On [vercel.com](https://vercel.com), choose Add New, then Project, and
+   import this GitHub repository. Vercel detects Flask from
+   `requirements.txt` and uses `vercel.json`.
+2. Deploy. No environment variables are needed; segmentation is on by
+   default (`ENABLE_SEGMENTATION=false` turns it off).
+
+Uploads are limited to 4.5 MB per request on Vercel's free plan, so the page
+shrinks photos larger than 2048 pixels in the browser before sending them.
+
+**Render:** 0.1 CPU and 512 MB on the free plan. The service sleeps after 15
+minutes without traffic and takes about a minute to wake. Set the start
+command to `gunicorn app:app --workers 1 --threads 1 --timeout 120`.
 
 ## License
 

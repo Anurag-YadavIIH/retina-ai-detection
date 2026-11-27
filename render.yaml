@@ -3,5 +3,16 @@ services:
     name: retina-ai-detection
     env: python
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app
+    # One worker, one thread: the free instance has 0.1 CPU and 512 MB RAM.
+    # A second worker would load a second copy of the model, and Grad-CAM's
+    # hooks are not safe to run concurrently on one shared model.
+    # The 120 s timeout covers a cold first prediction on the slow CPU.
+    startCommand: gunicorn app:app --workers 1 --threads 1 --timeout 120
     plan: free
+    envVars:
+      # Served with ONNX Runtime, both models together peak around 425 MB
+      # with a full-size fundus photo, inside the free tier's 512 MB.
+      # If the logs ever show out-of-memory, set this to "false" to run
+      # grading + heatmap only.
+      - key: ENABLE_SEGMENTATION
+        value: "true"

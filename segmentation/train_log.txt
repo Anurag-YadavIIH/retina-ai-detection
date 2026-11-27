@@ -1,0 +1,81 @@
+============================================================
+  Hard Exudate Segmentation — Training
+============================================================
+Device: cuda (NVIDIA GeForce GTX 1050)
+Train images: 45   Val images: 9   (split seed=42, test set untouched)
+Model: U-Net (resnet34 encoder) — 24,436,369 total params, 24,436,369 trainable
+
+Training for 40 epochs (batch_size=2, lr=0.0001)...
+
+Epoch  1/40 | train_loss=1.7804 | val_loss=1.5620 | val_dice=0.0447 | val_iou=0.0233
+  *** New best model saved (val_dice=0.0447) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  2/40 | train_loss=1.5258 | val_loss=1.4233 | val_dice=0.0851 | val_iou=0.0467
+  *** New best model saved (val_dice=0.0851) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  3/40 | train_loss=1.4224 | val_loss=1.3787 | val_dice=0.1330 | val_iou=0.0758
+  *** New best model saved (val_dice=0.1330) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  4/40 | train_loss=1.3586 | val_loss=1.3349 | val_dice=0.1869 | val_iou=0.1100
+  *** New best model saved (val_dice=0.1869) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  5/40 | train_loss=1.3124 | val_loss=1.3425 | val_dice=0.1971 | val_iou=0.1163
+  *** New best model saved (val_dice=0.1971) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  6/40 | train_loss=1.2750 | val_loss=1.2506 | val_dice=0.2871 | val_iou=0.1831
+  *** New best model saved (val_dice=0.2871) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  7/40 | train_loss=1.2477 | val_loss=1.2391 | val_dice=0.2905 | val_iou=0.1820
+  *** New best model saved (val_dice=0.2905) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  8/40 | train_loss=1.2198 | val_loss=1.2165 | val_dice=0.2838 | val_iou=0.1770
+Epoch  9/40 | train_loss=1.1912 | val_loss=1.1865 | val_dice=0.3309 | val_iou=0.2113
+  *** New best model saved (val_dice=0.3309) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 10/40 | train_loss=1.1670 | val_loss=1.1617 | val_dice=0.3457 | val_iou=0.2238
+  *** New best model saved (val_dice=0.3457) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 11/40 | train_loss=1.1426 | val_loss=1.1446 | val_dice=0.3417 | val_iou=0.2218
+Epoch 12/40 | train_loss=1.1212 | val_loss=1.1202 | val_dice=0.3654 | val_iou=0.2383
+  *** New best model saved (val_dice=0.3654) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 13/40 | train_loss=1.1020 | val_loss=1.0991 | val_dice=0.3783 | val_iou=0.2496
+  *** New best model saved (val_dice=0.3783) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 14/40 | train_loss=1.0875 | val_loss=1.0835 | val_dice=0.3851 | val_iou=0.2499
+  *** New best model saved (val_dice=0.3851) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 15/40 | train_loss=1.0700 | val_loss=1.0684 | val_dice=0.3797 | val_iou=0.2480
+Epoch 16/40 | train_loss=1.0523 | val_loss=1.0569 | val_dice=0.3647 | val_iou=0.2394
+Epoch 17/40 | train_loss=1.0369 | val_loss=1.0424 | val_dice=0.3657 | val_iou=0.2360
+Epoch 18/40 | train_loss=1.0244 | val_loss=1.0233 | val_dice=0.4084 | val_iou=0.2723
+  *** New best model saved (val_dice=0.4084) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 19/40 | train_loss=1.0121 | val_loss=1.0174 | val_dice=0.3729 | val_iou=0.2454
+Epoch 20/40 | train_loss=0.9986 | val_loss=0.9979 | val_dice=0.4282 | val_iou=0.2881
+  *** New best model saved (val_dice=0.4282) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 21/40 | train_loss=0.9845 | val_loss=0.9831 | val_dice=0.4521 | val_iou=0.3068
+  *** New best model saved (val_dice=0.4521) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 22/40 | train_loss=0.9716 | val_loss=0.9711 | val_dice=0.4880 | val_iou=0.3411
+  *** New best model saved (val_dice=0.4880) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 23/40 | train_loss=0.9610 | val_loss=0.9579 | val_dice=0.4786 | val_iou=0.3323
+Epoch 24/40 | train_loss=0.9481 | val_loss=0.9458 | val_dice=0.4640 | val_iou=0.3183
+Epoch 25/40 | train_loss=0.9343 | val_loss=0.9288 | val_dice=0.4740 | val_iou=0.3257
+Epoch 26/40 | train_loss=0.9226 | val_loss=0.9171 | val_dice=0.4883 | val_iou=0.3420
+  *** New best model saved (val_dice=0.4883) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 27/40 | train_loss=0.9110 | val_loss=0.9055 | val_dice=0.4680 | val_iou=0.3241
+Epoch 28/40 | train_loss=0.8999 | val_loss=0.8898 | val_dice=0.5195 | val_iou=0.3704
+  *** New best model saved (val_dice=0.5195) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 29/40 | train_loss=0.8864 | val_loss=0.8745 | val_dice=0.5202 | val_iou=0.3710
+  *** New best model saved (val_dice=0.5202) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 30/40 | train_loss=0.8753 | val_loss=0.8669 | val_dice=0.4866 | val_iou=0.3427
+Epoch 31/40 | train_loss=0.8623 | val_loss=0.8539 | val_dice=0.5020 | val_iou=0.3601
+Epoch 32/40 | train_loss=0.8598 | val_loss=0.8399 | val_dice=0.5373 | val_iou=0.3868
+  *** New best model saved (val_dice=0.5373) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 33/40 | train_loss=0.8504 | val_loss=0.8359 | val_dice=0.5378 | val_iou=0.3901
+  *** New best model saved (val_dice=0.5378) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 34/40 | train_loss=0.8353 | val_loss=0.8120 | val_dice=0.5366 | val_iou=0.3904
+Epoch 35/40 | train_loss=0.8230 | val_loss=0.7964 | val_dice=0.5492 | val_iou=0.4014
+  *** New best model saved (val_dice=0.5492) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 36/40 | train_loss=0.8086 | val_loss=0.7806 | val_dice=0.5584 | val_iou=0.4101
+  *** New best model saved (val_dice=0.5584) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 37/40 | train_loss=0.8036 | val_loss=0.7747 | val_dice=0.5723 | val_iou=0.4264
+  *** New best model saved (val_dice=0.5723) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 38/40 | train_loss=0.7834 | val_loss=0.7661 | val_dice=0.5357 | val_iou=0.3883
+Epoch 39/40 | train_loss=0.7639 | val_loss=0.7403 | val_dice=0.5828 | val_iou=0.4345
+  *** New best model saved (val_dice=0.5828) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch 40/40 | train_loss=0.7519 | val_loss=0.7240 | val_dice=0.6283 | val_iou=0.4680
+  *** New best model saved (val_dice=0.6283) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+
+Training complete in 10.4 minutes
+Saved C:\Users\rites_ljry4pu\Documents\retina-ai-detection\segmentation\seg_training_curves.png
+
+------------------------------------------------------------
+Best val dice: 0.6283  |  Best val IoU: 0.4680  |  Epoch: 40

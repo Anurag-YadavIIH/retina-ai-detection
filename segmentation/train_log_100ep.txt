@@ -1,0 +1,53 @@
+============================================================
+  Hard Exudate Segmentation — Training
+============================================================
+Device: cuda (NVIDIA GeForce GTX 1050)
+Train images: 45   Val images: 9   (split seed=42, test set untouched)
+Model: U-Net (resnet34 encoder) — 24,436,369 total params, 24,436,369 trainable
+
+Training for up to 100 epochs (batch_size=2, lr=0.0001, early stop patience=15)...
+
+Epoch   1/100 | train_loss=1.4458 | val_loss=1.3428 | val_dice=0.1102 | val_iou=0.0615
+  *** New best model saved (val_dice=0.1102) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch   2/100 | train_loss=1.3205 | val_loss=1.2694 | val_dice=0.2376 | val_iou=0.1475
+  *** New best model saved (val_dice=0.2376) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch   3/100 | train_loss=1.2545 | val_loss=1.2450 | val_dice=0.2461 | val_iou=0.1519
+  *** New best model saved (val_dice=0.2461) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch   4/100 | train_loss=1.2062 | val_loss=1.1912 | val_dice=0.3535 | val_iou=0.2301
+  *** New best model saved (val_dice=0.3535) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch   5/100 | train_loss=1.1703 | val_loss=1.1572 | val_dice=0.3516 | val_iou=0.2309
+Epoch   6/100 | train_loss=1.1401 | val_loss=1.1286 | val_dice=0.3860 | val_iou=0.2570
+  *** New best model saved (val_dice=0.3860) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch   7/100 | train_loss=1.1162 | val_loss=1.1088 | val_dice=0.4468 | val_iou=0.3033
+  *** New best model saved (val_dice=0.4468) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch   8/100 | train_loss=1.0974 | val_loss=1.0824 | val_dice=0.4632 | val_iou=0.3152
+  *** New best model saved (val_dice=0.4632) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch   9/100 | train_loss=1.0725 | val_loss=1.0624 | val_dice=0.4285 | val_iou=0.2860
+Epoch  10/100 | train_loss=1.0513 | val_loss=1.0495 | val_dice=0.4289 | val_iou=0.2868
+Epoch  11/100 | train_loss=1.0313 | val_loss=1.0329 | val_dice=0.4413 | val_iou=0.2965
+Epoch  12/100 | train_loss=1.0154 | val_loss=1.0140 | val_dice=0.5264 | val_iou=0.3668
+  *** New best model saved (val_dice=0.5264) -> C:\Users\rites_ljry4pu\Documents\retina-ai-detection\model\exudate_unet.pth ***
+Epoch  13/100 | train_loss=0.9968 | val_loss=0.9878 | val_dice=0.5016 | val_iou=0.3452
+Epoch  14/100 | train_loss=0.9782 | val_loss=0.9739 | val_dice=0.4802 | val_iou=0.3333
+Epoch  15/100 | train_loss=0.9631 | val_loss=0.9538 | val_dice=0.5263 | val_iou=0.3668
+Epoch  16/100 | train_loss=0.9487 | val_loss=0.9436 | val_dice=0.4390 | val_iou=0.2960
+Epoch  17/100 | train_loss=0.9397 | val_loss=0.9274 | val_dice=0.4925 | val_iou=0.3376
+Epoch  18/100 | train_loss=0.9302 | val_loss=0.9210 | val_dice=0.4881 | val_iou=0.3372
+Epoch  19/100 | train_loss=0.9221 | val_loss=0.9153 | val_dice=0.4986 | val_iou=0.3428
+Epoch  20/100 | train_loss=0.9114 | val_loss=0.9071 | val_dice=0.5137 | val_iou=0.3622
+Epoch  21/100 | train_loss=0.9040 | val_loss=0.9012 | val_dice=0.5173 | val_iou=0.3649
+Epoch  22/100 | train_loss=0.9000 | val_loss=0.8975 | val_dice=0.5127 | val_iou=0.3613
+Epoch  23/100 | train_loss=0.8973 | val_loss=0.8950 | val_dice=0.5209 | val_iou=0.3671
+Epoch  24/100 | train_loss=0.8919 | val_loss=0.8905 | val_dice=0.5207 | val_iou=0.3668
+Epoch  25/100 | train_loss=0.8887 | val_loss=0.8898 | val_dice=0.5237 | val_iou=0.3704
+Epoch  26/100 | train_loss=0.8868 | val_loss=0.8847 | val_dice=0.5121 | val_iou=0.3617
+Epoch  27/100 | train_loss=0.8838 | val_loss=0.8825 | val_dice=0.5166 | val_iou=0.3647
+
+Early stopping: val dice has not improved for 15 consecutive epochs (since epoch 12).
+
+Training complete in 6.4 minutes (stopped early)
+Saved C:\Users\rites_ljry4pu\Documents\retina-ai-detection\segmentation\seg_training_curves.png
+
+------------------------------------------------------------
+Best val dice: 0.5264  |  Best val IoU: 0.3668  |  Epoch: 12
+Stopped early: True  (yes — no improvement for 15 epochs)
