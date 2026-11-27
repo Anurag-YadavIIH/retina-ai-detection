@@ -71,6 +71,18 @@
         <span id="result-class">No_DR</span>
       </div>
 
+      <!-- Screening advice: refer or not, with the threshold's validated performance -->
+      <div class="referral" id="referral" style="display:none">
+        <p class="referral__title" id="referral-title"></p>
+        <p class="referral__detail" id="referral-detail"></p>
+      </div>
+
+      <!-- Photo-quality warnings (the result is still shown) -->
+      <div class="quality-warning" id="quality-warnings" style="display:none">
+        <p class="quality-warning__title">Check the photo</p>
+        <ul id="quality-list"></ul>
+      </div>
+
       <!-- Confidence bar -->
       <div class="confidence">
         <div class="confidence__label">
@@ -85,7 +97,8 @@
       <!-- Clinical description -->
       <p class="result-description" id="result-description"></p>
 
-      <!-- Images side by side: original + heatmap + exudate segmentation -->
+      <!-- Images side by side: original + heatmap + exudate segmentation.
+           Click any image to see it full size. -->
       <div class="image-grid">
         <div class="image-grid__item">
           <p class="image-grid__label">Original Image</p>
@@ -131,9 +144,15 @@
 
   </main>
 
+  <!-- Full-size view of a result image -->
+  <div class="lightbox" id="lightbox" hidden>
+    <img id="lightbox-img" alt="Full-size result image"/>
+    <p class="lightbox__hint">Click anywhere or press Esc to close</p>
+  </div>
+
   <footer class="footer">
     <div class="container">
-      <p>Built with PyTorch &bull; ResNet18 Transfer Learning &bull; Flask &bull; Grad-CAM</p>
+      <p>Built with PyTorch &bull; ResNet50 &amp; U-Net &bull; ONNX Runtime &bull; Flask &bull; Grad-CAM</p>
       <p>
         <a href="https://github.com/Anurag-YadavIIH/retina-ai-detection"
            target="_blank">View on GitHub</a>
@@ -212,7 +231,7 @@
     // ── SHRINK LARGE PHOTOS BEFORE UPLOAD ──────────────────
     // Fundus cameras produce photos of several megabytes. Hosting limits
     // (4.5 MB per request on Vercel's free plan) and mobile connections both
-    // favour smaller uploads, and the models resize to 256 and 512 pixels
+    // favour smaller uploads, and the models resize to 512 and 1024 pixels
     // anyway. Small images are sent untouched.
     async function shrinkForUpload(file, maxSide = 2048) {
       try {
@@ -304,21 +323,49 @@
       document.getElementById("result-description").textContent =
         data.description;
 
+      // Screening advice (shown only when the model has a validated threshold)
+      const referral = document.getElementById("referral");
+      if (data.referable) {
+        const r = data.referable;
+        referral.style.display = "block";
+        referral.className = "referral " + (r.refer ? "referral--yes" : "referral--no");
+        document.getElementById("referral-title").textContent = r.refer
+          ? "Refer to an eye specialist"
+          : "No referable diabetic retinopathy found";
+        document.getElementById("referral-detail").textContent =
+          `Chance of referable disease (Moderate or worse): ${r.probability}%. ` +
+          `Referral is advised from ${r.threshold}%, a level that caught ${r.test_sensitivity}% ` +
+          `of referable eyes and cleared ${r.test_specificity}% of the others on ${r.test_patients} test patients.`;
+      } else {
+        referral.style.display = "none";
+      }
+
+      // Photo-quality warnings
+      const warnBox = document.getElementById("quality-warnings");
+      const warnList = document.getElementById("quality-list");
+      warnList.innerHTML = "";
+      (data.quality_warnings || []).forEach(text => {
+        const li = document.createElement("li");
+        li.textContent = text;
+        warnList.appendChild(li);
+      });
+      warnBox.style.display = warnList.children.length ? "block" : "none";
+
       // Images
-      // The original comes from the browser's own preview: the server keeps
-      // no copy of uploaded photos.
-      document.getElementById("result-original").src = previewImg.src;
+      // The photo cropped to the eye (sent back with the result; the server
+      // keeps no copy). Falls back to the browser's own preview.
+      document.getElementById("result-original").src = data.original_url || previewImg.src;
       document.getElementById("result-heatmap").src  = data.heatmap_url;
 
-      // Exudate segmentation — hide the panel gracefully if unavailable
+      // Exudate segmentation: hide the panel gracefully if unavailable
       // rather than showing a broken image
       const exudatePanel = document.getElementById("exudate-panel");
       if (data.exudate_overlay_url) {
         exudatePanel.style.display = "block";
         document.getElementById("result-exudate").src = data.exudate_overlay_url;
         document.getElementById("exudate-caption").textContent =
-          `Lesion area: ${data.lesion_area_pct}% of image` +
-          " — Hard exudates detected by U-Net (Dice 0.63 on held-out test set)";
+          `Lesion area: ${data.lesion_area_pct}% of the eye` +
+          ": hard exudates detected by U-Net (Dice 0.68 on the IDRiD test set)";
       } else {
         exudatePanel.style.display = "none";
       }
@@ -347,6 +394,20 @@
       // Scroll to results
       resultsSection.scrollIntoView({ behavior: "smooth" });
     }
+
+    // ── FULL-SIZE VIEW ─────────────────────────────────────
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightbox-img");
+    document.querySelectorAll(".result-img").forEach(img => {
+      img.addEventListener("click", () => {
+        if (!img.src) return;
+        lightboxImg.src = img.src;
+        lightboxImg.alt = img.alt;
+        lightbox.hidden = false;
+      });
+    });
+    lightbox.addEventListener("click", () => { lightbox.hidden = true; });
+    document.addEventListener("keydown", e => { if (e.key === "Escape") lightbox.hidden = true; });
   </script>
 
 </body>

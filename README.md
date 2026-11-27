@@ -1,529 +1,163 @@
 # Retinal Disease Detection AI
 
-An end-to-end healthcare AI project with two capabilities built on retinal
-fundus images: **diabetic retinopathy (DR) severity grading** with Grad-CAM
-explainability, and **hard-exudate lesion segmentation**.
+A web app and training pipeline that grades diabetic retinopathy from a retinal photo, shows where the model looked, and outlines hard exudates, with an evaluation built to hold up under scrutiny.
 
-![Python](https://img.shields.io/badge/Python-3.10-blue)
-![PyTorch](https://img.shields.io/badge/PyTorch-training-red)
-![ONNX Runtime](https://img.shields.io/badge/ONNX_Runtime-serving-blue)
-![Flask](https://img.shields.io/badge/Flask-3.0-green)
-![License](https://img.shields.io/badge/License-MIT-yellow)
+> **Not a medical device.** This is a portfolio and research project. It is not clinically validated and must not be used for diagnosis.
 
-## Live Demo
+**At a glance**
 
-[retina-ai-detection.onrender.com](https://retina-ai-detection.onrender.com)
+- **What:** a Flask web app with two models: a 5-grade diabetic retinopathy (DR) classifier with a heatmap, and a hard-exudate segmentation model that outlines one type of lesion.
+- **Problem:** DR is a leading cause of preventable blindness, and screening needs trained graders. Models that report a single "accuracy" number often fall apart when the test data is checked, so the focus here is evaluation that survives checking.
+- **Result:** the latest classifier reaches a quadratic kappa of **0.887** (95% CI 0.85 to 0.92) on 392 held-out patients, against 0.805 for the previous model on the same patients, and catches **92%** of eyes that need referral at 90% specificity. The segmentation model reaches a Dice score of **0.678** on the 27 IDRiD test photos at full resolution, up from 0.616.
+- **How:** every model version is tested on the same held-out patients, duplicate photos and contradictory labels are removed before splitting, each test set is used once, and results carry bootstrap confidence intervals.
+- **Built with:** Python, PyTorch, torchvision, segmentation-models-pytorch, ONNX Runtime, Flask, OpenCV, Kaggle GPUs.
 
-Both models are served with ONNX Runtime rather than PyTorch. The server
-peaks at about 425 MB with a full-size fundus photo, against more than 1 GB
-when it served the same models with PyTorch (see
-[Serving](#serving-why-onnx-runtime)), so the app fits free hosting tiers.
-It keeps no uploaded images: each photo is analysed from a temporary file
-that is deleted before the response is sent.
+**Status:** the app now serves both new models, tested end to end (about 2.5 seconds and 820 MB of memory per photo on one CPU core). It is being deployed on Vercel; the live link will be added here.
 
-The same code deploys to Vercel (`vercel.json`) or Render (`Procfile`,
-`render.yaml`); see [Deployment](#deployment).
+![Segmentation on IDRiD test photos: best, median and worst cases](docs/results/segmentation_1024_test_examples.png)
 
----
+*Hard-exudate segmentation on three of the 27 IDRiD test photos (best, median and worst Dice). Left: photo. Middle: expert annotation. Right: model prediction in orange. The worst case (bottom) has only a few tiny, scattered exudates, the model's main weakness.*
 
-## Sample Retina Images
+## In plain words
 
-Download one and upload it to the demo:
+Diabetes can damage the small blood vessels at the back of the eye. Doctors grade this damage on a five-step scale, from no disease to proliferative disease, where fragile new vessels grow and can bleed. Photos of the retina are graded to decide who needs to see an eye specialist. This project trains a model to suggest that grade and to highlight the regions it used. A second model marks hard exudates, small yellow fatty deposits that leak from damaged vessels. Most of the work went into making sure the reported numbers are honest: no photo, or copy of a photo, appears in both training and testing.
 
-- [Healthy retina](public/static/sample_images/Healthy.png)
-- [Mild diabetic retinopathy](public/static/sample_images/Mild.png)
-- [Severe diabetic retinopathy](public/static/sample_images/Severe.png)
+## What it does
 
-## Overview
+- Upload a fundus photo (drag and drop). The browser shrinks very large photos before sending them.
+- Get a suggested DR grade with a confidence score and the probability of each grade.
+- Get screening advice: refer to an eye specialist or not. Referral is advised when the chance of Moderate-or-worse disease reaches 51.5%, the level that caught 92.1% of referable eyes and cleared 89.6% of the others on the 392 test patients (stored with the model in `model/classifier_card.json`).
+- Get a warning when the photo does not look like a colour fundus photo, or is very dark or blurred. The result is still shown, but on such photos the model can be confidently wrong.
+- See a heatmap of the regions that drove the grade (Grad-CAM, computed in the same pass as the grade). Colour is faded out at the dark border and the edge of the picture; hotspots inside the eye are always shown.
+- Click any result image to see it full size.
+- See hard exudates outlined in orange, with the lesion area as a share of the eye. All three result images show the same crop of the eye, so they line up.
+- Nothing is stored: each photo is analysed from a temporary file that is deleted before the reply is sent.
+- Three sample photos to try are in [public/static/sample_images/](public/static/sample_images/) (`idrid_55.jpg`, `idrid_65.jpg`, `idrid_75.jpg`, from the IDRiD test set).
 
-Diabetic retinopathy (DR) is a leading cause of blindness worldwide, and
-early detection is critical. This project has two capabilities:
+## What I found
 
-1. **DR severity grading** — five-class classification (No DR / Mild /
-   Moderate / Severe / Proliferative) via transfer learning on ResNet18,
-   with Grad-CAM heatmaps so predictions are explainable rather than a
-   black box.
-2. **Hard-exudate lesion segmentation** — a U-Net (ResNet34 encoder,
-   ImageNet-pretrained, via `segmentation-models-pytorch`) trained on the
-   IDRiD dataset to pixel-localize hard exudates, one specific DR lesion
-   type. This is a newer, smaller-data capability than the classifier —
-   see [Segmentation Results](#segmentation-results) for exactly how much
-   data and how it was validated.
+### Classifier: three versions, tested on the same patients
 
-Segmentation is gated behind an `ENABLE_SEGMENTATION` environment variable
-(defaults to `true`) and degrades gracefully: if it's set to `false`, the
-checkpoint is missing, or anything in the segmentation path raises, the app
-falls back to classifier + Grad-CAM only — segmentation never breaks the
-core app. See [Segmentation feature flag](#segmentation-feature-flag).
-
-## Features
-
-- Upload retinal fundus images via drag-and-drop web interface
-- Five-class DR severity classification with confidence score and
-  per-class probability bars
-- Grad-CAM heatmap overlay showing which retinal regions influenced the
-  classifier's prediction
-- Hard-exudate segmentation overlay showing predicted lesion pixels, plus
-  lesion area as a percentage of the image (when segmentation is enabled)
-- Medical disclaimer and responsible AI design, including an explicit note
-  that segmentation covers hard exudates only
-
-## Architecture
-
-**DR severity grading:**
-
-```
-User uploads image
-      │
-      ▼
-Flask backend (app.py)
-      │
-      ▼
-Preprocessing (predict.py, same steps as utils/preprocess.py)
-  - Resize to 256×256, centre-crop 224×224
-  - ImageNet normalisation
-      │
-      ▼
-ResNet18 (transfer learning), served with ONNX Runtime
-      │
-      ├── Softmax → class probabilities + confidence
-      │
-      └── Class activation map, computed in the same forward pass
-          (equal to Grad-CAM at the last ResNet block) → heatmap
-          drawn over the 224×224 crop the model actually saw
-            │
-            ▼
-     Results rendered in browser
-```
-
-**Hard-exudate segmentation** (runs alongside the classifier, best-effort):
-
-```
-Same uploaded image
-      │
-      ▼
-segmentation/seg_predict.py
-  - Resize to 512×512 (bilinear), ImageNet normalisation
-      │
-      ▼
-U-Net, ResNet34 encoder, served with ONNX Runtime
-      │
-      ▼
-Sigmoid + threshold 0.5 → binary mask → lesion area %
-      │
-      ▼
-Resize mask to the display image, at most 1024 px on its long side
-(nearest-neighbour, never blur a binary mask) → semi-transparent overlay
-```
-
-## Tech Stack
-
-| Component | Technology |
-|---|---|
-| DR classifier | ResNet18 (transfer learning, ImageNet), trained in PyTorch |
-| Explainability | Grad-CAM, computed in-graph as a class activation map |
-| Serving | ONNX Runtime 1.22 (models exported by `export_onnx.py`) |
-| Segmentation model | U-Net, ResNet34 encoder (`segmentation-models-pytorch`) |
-| Web framework | Flask 3.0 |
-| Image processing | OpenCV, Pillow |
-| Frontend | HTML5, CSS3, vanilla JavaScript |
-| Classifier dataset | Kaggle Diabetic Retinopathy (2,750 images) |
-| Segmentation dataset | IDRiD Segmentation subset (81 images, hard exudates) |
-| Deployment | Vercel or Render (free tiers) |
-
-## Classifier Results
-
-Evaluated with [`evaluate.py`](evaluate.py) on the held-out validation split
-(550 images, the same 80/20 `random_split` with seed 42 that `train.py`
-uses). Two checkpoints were evaluated this way — `model/retina_model.pth`
-(baseline) and `model/retina_model_weighted.pth` (class-weighted loss) — and
-their raw numbers are in [`evaluation_results.json`](evaluation_results.json)
-and [`evaluation_results_weighted.json`](evaluation_results_weighted.json)
-respectively.
-
-**The weighted model is what's deployed** (`predict.py`'s `MODEL_PATH`).
-See [Class-imbalance experiment](#class-imbalance-experiment-baseline-vs-weighted-loss)
-below for why.
-
-### Why not accuracy?
-
-DR grading is a 5-class *ordinal* problem with a heavily imbalanced class
-distribution — most images are No DR or Moderate, and Severe/Proliferative
-are rare. Plain accuracy rewards a model for doing well on the majority
-classes while ignoring the rare, clinically urgent ones (a model that never
-once predicts Severe DR can still post a respectable accuracy number). So
-this project reports **referable-DR sensitivity/specificity, ROC-AUC,
-PR-AUC**, and **quadratic-weighted Cohen's kappa** (the standard metric for
-ordinal DR grading) as the primary results, with accuracy included only as
-supporting context.
-
-### Referable-DR screening (deployed model: weighted)
-
-"Referable" = Moderate DR, Severe DR, or Proliferative DR (i.e. anything
-beyond mild/no disease that should prompt an ophthalmology referral). The
-operating threshold was chosen to hit at least 90% sensitivity.
-
-| Metric | Value |
-|---|---|
-| Sensitivity @ threshold | 90.1% |
-| Specificity @ threshold | 77.3% |
-| ROC-AUC | 0.911 |
-| PR-AUC | 0.897 |
-| Operating threshold | 0.519 |
-| Referable-DR prevalence (val set) | 49.6% |
-
-![ROC and PR curves (weighted model)](public/static/roc_pr_curves_weighted.png)
-
-### Ordinal grading performance (deployed model: weighted)
-
-| Metric | Value |
-|---|---|
-| **Quadratic-weighted Cohen's kappa** | **0.653** |
-| Overall accuracy (context only, not the primary metric) | 63.3% |
-
-Quadratic-weighted kappa is computed against the true clinical severity
-order (No DR &lt; Mild &lt; Moderate &lt; Severe &lt; Proliferative), not
-the alphabetical index order the model was trained with — see the note
-in [`utils/preprocess.py`](utils/preprocess.py) about `CLASS_NAMES`.
-
-### Per-class precision / recall / F1 (deployed model: weighted)
-
-| Class | Precision | Recall | F1 | Support |
-|---|---|---|---|---|
-| No DR (Healthy) | 0.827 | 0.914 | 0.868 | 209 |
-| Mild DR | 0.574 | 0.397 | 0.470 | 68 |
-| Moderate DR | 0.558 | 0.617 | 0.586 | 180 |
-| Severe DR | 0.203 | 0.293 | 0.240 | 41 |
-| Proliferative DR | 0.500 | 0.135 | 0.212 | 52 |
-
-![Confusion matrix (weighted model)](public/static/confusion_matrix_weighted.png)
-
-**Honest take:** class-weighting fixed the worst failure (Severe DR going
-completely undetected) but didn't make the model uniformly better — it's a
-genuine tradeoff, not a free win. No DR, Mild DR, and especially Moderate DR
-(F1 0.673 → 0.586) all got a bit worse, and Proliferative DR recall actually
-dropped slightly too (17.3% → 13.5%). Severe and Proliferative DR remain the
-weakest classes by a wide margin, which tracks with them having the least
-training data (Severe: 190 images, Proliferative: 290, vs. 900–1000 for
-Moderate/No DR) and symptom overlap with Moderate DR. As a 5-way grading
-tool this model still shouldn't be trusted to reliably distinguish Severe
-from Proliferative DR.
-
-### Class-imbalance experiment: baseline vs. weighted loss
-
-The baseline model was trained with plain `CrossEntropyLoss`. Because
-Severe DR and Proliferative DR are the rarest classes in the training data,
-the baseline learned to essentially never predict Severe DR at all — a
-structural blind spot on one of the two most urgent grades. `train.py` was
-updated to compute inverse-frequency class weights from the training set
-and pass them into `CrossEntropyLoss(weight=...)` (see
-[`train.py`](train.py)); everything else (architecture, epochs, learning
-rate, split, seed) was held constant so class weighting was the only
-variable.
-
-| Metric | Baseline | Weighted | Change |
-|---|---|---|---|
-| Overall accuracy | **68.6%** | 63.3% | worse |
-| Quadratic-weighted kappa | **0.675** | 0.653 | worse |
-| Severe DR F1 | 0.000 | **0.240** | fixed |
-| Referable-DR sensitivity | 90.8% | 90.1% | ~unchanged |
-| Referable-DR specificity | 79.8% | 77.3% | slightly worse |
-
-The baseline scores higher on accuracy and marginally higher on kappa, but
-it never predicted Severe DR as a class at all (F1 0.000) — every single
-Severe DR case was misclassified as something else. The weighted model
-detects Severe DR (F1 0.240) at essentially unchanged referable-DR
-sensitivity (90.1% vs. 90.8% — both comfortably above the 90% target).
-**For a screening tool, eliminating a structural blind spot on an urgent
-grade outweighs a small aggregate-metric cost**, which is why the weighted
-model is the one deployed, despite losing on the aggregate numbers.
-
-| Reference | Value |
-|---|---|
-| Training epochs | 10 |
-| Model size | ~45 MB |
-| Inference time | ~0.3s (CPU) |
-
-### Data quality check: duplicates in the Kaggle dataset
-
-The Kaggle dataset contains repeated images, which can leak between the
-training and validation splits and quietly inflate results. Checking every
-image for pixel-identical copies found:
-
-- **101 groups of duplicates** (110 duplicate pairs) among the 2,750 images.
-- **25 validation images have an identical copy in the training split.**
-- **21 groups (43 images) where identical images carry different grades**,
-  mostly Moderate vs Proliferative (7) and Moderate vs Severe (5). No model
-  can get all of these right, and they sit in exactly the weakest classes.
-
-To measure the effect, the deployed model was re-scored with the 25 leaked
-validation images removed:
-
-| Metric | Reported (550 images) | Leak-free (525 images) |
+| Version | What changed | Training data |
 |---|---|---|
-| Quadratic-weighted kappa | 0.653 | 0.673 |
-| Overall accuracy | 63.3% | 64.6% |
-| Severe DR F1 | 0.240 | 0.247 |
+| v1 | ResNet18, only the last layer trained, class-weighted loss | 2,750 filtered 256x256 images, 80/20 split |
+| v2 | All layers trained; duplicates and contradictory labels removed; separate test set | 2,624 cleaned images, 70/15/15 split |
+| v3.1 | Original photos instead of filtered copies, cropped to the eye, ResNet50 at 512x512 | 3,487 APTOS 2019 photos after de-duplication (2,711 for training) |
 
-The leak did **not** inflate the reported numbers; they are slightly
-conservative. With only the final layer trained, the model has too little
-capacity to memorise individual photos, and it got only 9 of the 25 leaked
-images right.
+**On the 392 test patients that v2 and v3.1 share** (each model gets its own kind of input):
 
-## Segmentation Results
+| Metric | v2 | **v3.1** |
+|---|---|---|
+| Quadratic-weighted kappa | 0.805 | **0.887** |
+| Accuracy | 72.4% | **78.3%** |
+| Macro F1 (average over the five grades) | 0.612 | **0.697** |
+| Proliferative DR F1 | 0.507 | **0.708** |
+| Severe DR F1 | 0.388 | **0.462** |
+| Referable DR ROC-AUC | 0.953 | 0.951 |
 
-Hard-exudate segmentation, trained and evaluated on the
-[IDRiD Segmentation subset](https://idrid.grand-challenge.org/) — 54 training
-images, 27 held-out test images, hard exudates only (not microaneurysms,
-haemorrhages, or soft exudates). Full pipeline: `segmentation/seg_dataset.py`
-(data), `seg_model.py` (U-Net), `seg_losses.py` (BCE+Dice), `seg_train.py` /
-`seg_train_kfold.py` (training), `seg_evaluate_test.py` (final evaluation).
+**On the 70 test patients that v1 never trained on:** kappa 0.567 (v1), 0.826 (v2), 0.918 (v3.1). That subset is small, so it shows direction, not precision.
 
-### 5-fold cross-validation
+What this does and does not show:
 
-The 54 training images were split 5-fold (`sklearn.model_selection.KFold`,
-shuffled, seed 42), training a fresh U-Net per fold (max 100 epochs, early
-stopping at 15 epochs without val-dice improvement):
+- **Screening:** v3.1 flags 92.1% of referable eyes (Moderate or worse; 95% CI 88.2% to 95.8%) at 89.6% specificity. The threshold was set for 93% sensitivity on the validation set, to leave a margin, before the test set was scored.
+- **The gain is in grading, not in screening.** Telling referable from non-referable eyes was already good (ROC-AUC about 0.95 for both). v3.1 is better at telling the disease grades apart, especially Proliferative DR.
+- **Four changes are combined in v3.1:** unfiltered photos, higher resolution, a larger network and about 900 extra photos. I did not test them one at a time, so the gain belongs to the combination.
+- **Severe DR is still the weakest grade.** 35% of Severe cases are graded Moderate. They are still referred, because Moderate counts as referable.
 
-| Metric | Value |
-|---|---|
-| **Dice** | **0.560 ± 0.059** |
-| IoU | 0.407 ± 0.053 |
+![v3.1 confusion matrix on the test set](docs/results/classifier_v3.1_confusion_matrix.png)
 
-![5-fold CV results](segmentation/kfold_summary.png)
+### Segmentation: higher resolution helped; extra data needs a better recipe
 
-### Held-out test set (evaluated once)
+All scores are on the 27 IDRiD test photos, compared with the expert masks at the photos' full 4288x2848 resolution.
 
-The best-performing fold (Fold 4, val dice 0.649) was evaluated exactly once
-on the 27-image IDRiD test set — untouched by any training or model
-selection:
+| Model | Mean Dice | Median Dice | Mean IoU |
+|---|---|---|---|
+| U-Net, 512x512 input (original) | 0.616 | 0.641 | 0.462 |
+| **U-Net, 1024x1024 input** | **0.678** | **0.717** | **0.533** |
+| U-Net, 1024, IDRiD plus DDR data | 0.683 | 0.735 | 0.534 |
 
-| Metric | Value |
-|---|---|
-| Mean Dice | 0.628 |
-| Median Dice | 0.653 |
-| Mean IoU | 0.475 |
-| Best single image | Dice 0.809 |
-| Worst single image | Dice 0.155 |
+- **1024 beats 512 on 23 of the 27 photos.** If the two were equally good, a split that lopsided would happen by chance about 3 times in 10,000 (sign test). At 512, a small exudate in a 4288-pixel-wide photo can shrink below one pixel.
+- **Adding the DDR dataset did not earn its place.** It matched the IDRiD-only model on the IDRiD test, but scored lower on the IDRiD validation set (0.614 vs 0.667), and the rule was to choose on validation. It did generalise better to photos from another camera and clinic (Dice 0.518 vs 0.441 on DDR's own 171 test photos with exudates), which matters for an app that receives photos from anywhere.
+- Earlier versions of this README reported 0.628 for the original model, scored on 512x512 masks. Scored at full resolution, the same model gets 0.616. The table above uses the full-resolution rule for every row.
 
-![Qualitative test results: best, median, and worst cases](segmentation/test_qualitative.png)
+## Why you can trust it
 
-**Honest take — failure modes:** performance is uneven across images (best
-0.809, worst 0.155), and the qualitative figure above shows why: the
-dominant failure mode is **under-detection of faint or diffuse exudate
-clusters**, not false positives painted onto clean retinas. This mirrors the
-classifier's own weakness on rare severe grades — both models are better at
-confirming an obvious finding than catching a subtle one. For a screening
-aid, that asymmetry matters: a missed lesion (false negative) is a more
-dangerous failure than a spurious one (false positive), since the former
-means a real finding goes unflagged entirely.
+Each test set is held out from training and model selection, and is scored once. Every choice (best epoch, threshold, which model to keep) is made on a validation set. Before splitting, duplicate photos are found and photos with contradictory grades are dropped. The same test patients are used across classifier versions, matched by image fingerprint: 98.8% of matches agree on the grade, against 29% by chance. No test photo is closer than 0.989 similarity to any training photo, below the 0.995 level at which pairs are clearly the same photo. Results carry bootstrap 95% confidence intervals, all randomness is seeded, and every exported model is checked against PyTorch before it is saved. The full record, including mistakes and how they were caught, is in [docs/PROJECT_HISTORY.md](docs/PROJECT_HISTORY.md), and the raw results are in [docs/results/](docs/results/).
 
-**Methodology note — why 5-fold CV instead of a single split:** two early
-training runs with a single 45/9 train/val split and "identical"
-hyperparameters produced val dice of **0.628 and 0.526** — a 10-point swing
-from run-to-run noise alone (unseeded randomness in decoder initialization,
-augmentation, and batch ordering), which meant a single 9-image validation
-split had error bars too wide to trust one number from. `seg_train.py` was
-updated to fully seed every source of randomness (Python `random`, NumPy,
-`torch`, `torch.cuda`, plus deterministic cuDNN), and `seg_train_kfold.py`
-runs 5 independent folds to report a mean ± std rather than a single
-point estimate.
+## Worth a closer look
 
-**Data-quality note:** one test mask, `IDRiD_81_EX.tif`, is stored as RGBA
-rather than palette-indexed like the other 26 test masks (a pre-existing
-inconsistency in the IDRiD dataset itself). `seg_dataset.py` detects and
-handles both encodings — see the comment in `IDRiDExudateDataset.__getitem__`.
+- **The dataset was a filtered copy of another dataset.** The Kaggle DR dataset turned out to be a 256x256, Ben Graham-filtered subset of the APTOS 2019 photos (exactly 370 Mild images in both, and all 2,750 images matched by fingerprint). So the earlier classifiers learned from filtered images while the app receives ordinary photos. v3.1 trains on the originals. [Matching examples](docs/results/classifier_v3.1_matching_examples.png).
+- **A duplicate threshold that silently threw away a quarter of the data.** The first v3 run used a similarity threshold of 0.95 and merged about 1,000 photos, mostly different healthy eyes, as "duplicates". v3.1 measures the threshold from 101 known identical pairs (it came out at 0.995) and saves pictures of pairs at each similarity level so the choice can be checked by eye. [Duplicate pairs](docs/results/classifier_v3.1_duplicate_pairs.png).
+- **Choosing by validation, even when the test set disagrees a little.** The DDR model was 0.005 Dice higher on the IDRiD test but lower on validation, so it was not adopted. Picking whichever model scores best on the test set would quietly turn the test set into a validation set.
+- **A heatmap with no gradients.** ResNet ends in global average pooling and one linear layer, so Grad-CAM at the last block reduces exactly to a class activation map, `relu(sum_k w[c,k] * A_k)`. The exported model computes it in the same forward pass, checked against gradient-based Grad-CAM to within 2e-6. See [export_onnx.py](export_onnx.py).
+- **Serving without PyTorch.** With PyTorch, the app needed over 1 GB and crashed a 512 MB free server on its first prediction. Served with ONNX Runtime, the earlier models peaked at about 425 MB on a full-size photo. The current, larger models peak at about 820 MB, which fits Vercel's 2 GB; the deployed function, models included, is about 350 MB.
+- **Seeding matters.** Two "identical" unseeded segmentation runs gave validation Dice of 0.628 and 0.526. Everything is seeded now.
 
-## Limitations
+## Quick start
 
-- **Classifier:** trained on 2,750 images; Severe and Proliferative DR
-  remain the weakest classes even after class weighting (see above). The
-  dataset has duplicate images, some with conflicting grades (see
-  [Data quality check](#data-quality-check-duplicates-in-the-kaggle-dataset)).
-  Classifier metrics come from the validation split that also picked the
-  best epoch, so there is no separate untouched test set for the classifier.
-- **Segmentation:** only 54 training images total; hard exudates only (does
-  not detect microaneurysms, haemorrhages, or soft exudates); 512×512
-  input resolution was chosen to fit a 4GB GPU (GTX 1050), which limits
-  fidelity on very small lesions relative to the original ~4288×2848
-  fundus images.
-- Neither model is clinically validated. **This is not a medical device**
-  and must not be used for clinical diagnosis.
-
-## Local Setup
+Tested on Python 3.12. This runs the web app with the models currently in `model/`.
 
 ```bash
-# 1. Clone the repository
 git clone https://github.com/Anurag-YadavIIH/retina-ai-detection.git
 cd retina-ai-detection
-
-# 2. Create and activate virtual environment
 python -m venv venv
-source venv/bin/activate        # Mac/Linux
-venv\Scripts\activate           # Windows
-
-# 3. Install dependencies
-#    Web app only (ONNX Runtime, same as the server; no PyTorch needed):
-pip install -r requirements.txt
-#    To train, evaluate or export models, add the dev requirements. For GPU
-#    training, install a CUDA build of PyTorch from pytorch.org first, then:
-pip install -r requirements-dev.txt
-
-# 4. Download the DR classification dataset (requires Kaggle API key)
-kaggle datasets download -d sachinkumar413/diabetic-retinopathy-dataset
-unzip diabetic-retinopathy-dataset.zip -d dataset/
-
-# 5. Train the classifier
-python train.py
-
-# 6. Export the trained models to ONNX for the web app
-#    (checks the ONNX outputs against PyTorch before writing them)
-python export_onnx.py
-
-# 7. Run the web app
-python app.py
-# Visit http://localhost:5000
-
-# 8. Run the tests
-python -m pytest -q
+venv\Scripts\activate            # Windows
+# source venv/bin/activate       # macOS / Linux
+pip install -r requirements.txt  # web app only: ONNX Runtime, no PyTorch
+python app.py                    # then open http://localhost:5000
+python -m pytest -q              # 9 end-to-end tests
 ```
 
-### Segmentation setup (optional)
+**Retraining** is done in Kaggle notebooks on a free T4 GPU. Each notebook lists its inputs at the top, runs a preflight check before training, and exports an ONNX model for the app:
 
-1. Download the **Segmentation** subset ("A. Segmentation") from the
-   [IDRiD grand-challenge site](https://idrid.grand-challenge.org/) —
-   there's no CLI download for this one, it's a manual download.
-2. Point `DATA_ROOT` in [`segmentation/seg_dataset.py`](segmentation/seg_dataset.py)
-   at wherever you extracted it.
-3. Train with 5-fold cross-validation:
-   ```bash
-   python segmentation/seg_train_kfold.py
-   ```
-   This trains 5 folds (up to 100 epochs each, early stopping patience 15)
-   and saves `model/exudate_unet_fold{1..5}.pth` plus
-   `segmentation/kfold_results.json` / `kfold_summary.png`.
-4. Run the final, one-time held-out test evaluation on whichever fold
-   scored best:
-   ```bash
-   python segmentation/seg_evaluate_test.py
-   ```
-5. Run `python export_onnx.py`. It converts `model/exudate_unet_fold4.pth`
-   (the best fold from this project's own run) into
-   `model/exudate_unet.onnx`, which the app serves. If your best fold
-   differs, change `UNET_PTH` in `export_onnx.py`.
+- [notebook/kaggle_train_classifier_aptos.ipynb](notebook/kaggle_train_classifier_aptos.ipynb): v3.1 classifier (APTOS 2019 competition data plus the Kaggle DR dataset).
+- [notebook/kaggle_train_segmentation.ipynb](notebook/kaggle_train_segmentation.ipynb): 1024 segmentation model (IDRiD, uploaded as a private Kaggle dataset).
+- [notebook/kaggle_train_classifier.ipynb](notebook/kaggle_train_classifier.ipynb) and [notebook/kaggle_train_segmentation_ddr.ipynb](notebook/kaggle_train_segmentation_ddr.ipynb): the v2 classifier and the DDR experiment.
 
-#### Segmentation feature flag
+The original local pipeline (`train.py`, `evaluate.py`, `segmentation/seg_train_kfold.py`) reproduces v1 and the 512 segmentation model; install `requirements-dev.txt` for it.
 
-Set `ENABLE_SEGMENTATION=false` to disable the segmentation panel entirely
-(classifier + Grad-CAM keep working normally):
+## Repository map
 
-```bash
-# PowerShell
-$env:ENABLE_SEGMENTATION="false"; python app.py
-
-# bash
-ENABLE_SEGMENTATION=false python app.py
-```
-
-Segmentation also disables itself automatically (no crash, no broken UI) if
-the model file is missing or loading/inference raises for any reason.
-
-## Serving: why ONNX Runtime
-
-The free hosting tier has 512 MB of RAM. Serving with PyTorch did not fit:
-importing PyTorch alone took most of it, and the first prediction crashed the
-server. The trained models are therefore exported to ONNX and served with
-ONNX Runtime. Measured on the same machine under the production gunicorn
-command, with a full-size 4288×2848 fundus photo:
-
-| Serving setup | Peak memory |
+| Path | What it holds |
 |---|---|
-| PyTorch, both models | over 1 GB |
-| ONNX Runtime, both models | about 425 MB |
-| ONNX Runtime, classifier only | about 280 MB |
+| `app.py`, `predict.py`, `segmentation/seg_predict.py` | Web app and model inference (ONNX Runtime) |
+| `utils/fundus.py` | Photo preparation shared by the app and the export script (crop to the eye, resize) |
+| `templates/`, `public/static/` | Web page, styles, sample images, older figures |
+| `notebook/` | Kaggle training notebooks (current training pipeline) |
+| `docs/PROJECT_HISTORY.md` | Timeline, decisions, every result and every mistake caught |
+| `docs/results/` | Result files and figures from the latest runs |
+| `model/` | `classifier_cam.onnx` and `exudate_unet.onnx`, the models the app serves (checkpoints `.pth` are not in git) |
+| `export_onnx.py` | Exports a PyTorch checkpoint to ONNX and checks it against PyTorch |
+| `train.py`, `evaluate.py`, `segmentation/` | Original local training and evaluation code (v1, 512 U-Net) |
+| `tests/test_smoke.py` | End-to-end tests of the web app |
+| `vercel.json`, `Procfile`, `render.yaml` | Hosting settings |
 
-`export_onnx.py` checks that the ONNX models reproduce PyTorch before it
-writes them (identical predicted classes, logits within 1e-6, 100% of mask
-pixels agreeing).
+## Status and limitations
 
-**The heatmap is computed without gradients.** ResNet18 ends in global
-average pooling and one linear layer, so the gradient of a class score with
-respect to the last block's feature maps is the same at every position: that
-class's linear-layer weight divided by the map size. Grad-CAM at that layer
-therefore reduces exactly to the class activation map
-`relu(sum_k w[c, k] * A_k)`, which `export_onnx.py` builds into the exported
-model. The export checks it against a gradient-based Grad-CAM (they agree to
-within 2e-6 after normalisation).
+**Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. Nine end-to-end tests pass.
 
-## Datasets
+**Not done yet:** the Vercel deployment and the live link. The Render free tier (512 MB) is too small for the current models.
 
-- **DR classification:** [Kaggle Diabetic Retinopathy Dataset](https://www.kaggle.com/datasets/sachinkumar413/diabetic-retinopathy-dataset)
-  by Sachin Kumar. 2,750 retinal fundus images across 5 severity classes.
-- **Hard-exudate segmentation:** [IDRiD](https://idrid.grand-challenge.org/)
-  ("A. Segmentation" subset) — 81 fundus images (54 train / 27 test) with
-  pixel-level lesion annotations. This project uses the Hard Exudates
-  annotations only.
+**Known weaknesses:**
+- APTOS photos come from one hospital network in India (Aravind Eye Hospital). Performance on other cameras and populations is unknown.
+- The heatmaps sometimes light up the bright rim of the eye, which suggests the model partly relies on it, a possible shortcut worth investigating.
+- Severe DR remains the weakest grade (F1 0.46), and the labels themselves are noisy: 21 groups of identical photos in the dataset carry different grades.
+- Segmentation covers hard exudates only, from 54 training photos. It misses photos with only a few tiny exudates (worst test photo: Dice 0.30).
+- Not clinically validated, not a medical device.
 
-## Project Structure
+## How this was built
 
-```
-retina-ai-detection/
-├── app.py                     Flask web server
-├── train.py                   Classifier training pipeline (weighted loss)
-├── predict.py                 Classifier inference + heatmap (ONNX Runtime)
-├── evaluate.py                Classifier evaluation (referable-DR, kappa, etc.)
-├── export_onnx.py             Exports and verifies the ONNX models the app serves
-├── requirements.txt           Web app dependencies (no PyTorch)
-├── requirements-dev.txt       Training, evaluation, export and test dependencies
-├── tests/
-│   └── test_smoke.py          End-to-end test of the web app
-├── utils/
-│   ├── class_info.py          Class names, labels, colours (no PyTorch import)
-│   └── preprocess.py          Classifier image transforms (training/evaluation)
-├── segmentation/
-│   ├── seg_dataset.py         IDRiDExudateDataset
-│   ├── seg_model.py           U-Net builder (segmentation_models_pytorch)
-│   ├── seg_losses.py          Dice / BCE+Dice loss, dice & IoU metrics
-│   ├── seg_train.py           Single-split trainer + shared training loop
-│   ├── seg_train_kfold.py     5-fold cross-validation trainer
-│   ├── seg_evaluate_test.py   Final held-out test evaluation
-│   └── seg_predict.py         Web app inference (ONNX Runtime, feature flag)
-├── templates/
-│   └── index.html             Web interface (3-panel results: original / Grad-CAM / exudates)
-├── public/static/             Stylesheet, sample images, result figures
-│                              (served by Vercel's CDN, or by Flask locally)
-├── vercel.json                Vercel function settings
-├── Procfile, render.yaml      Render settings
-└── model/
-    ├── retina_model.pth              Baseline classifier
-    ├── retina_model_weighted.pth     Class-weighted classifier (deployed)
-    ├── exudate_unet_fold4.pth        Segmentation model (deployed)
-    ├── classifier_cam.onnx           Served classifier, exported from the weighted model
-    └── exudate_unet.onnx             Served segmentation model, exported from fold 4
-```
+I designed the experiments, ran the training on Kaggle and decided which models to keep and why. Every number in this README was checked against a saved result file in [docs/results/](docs/results/).
 
-## Deployment
+## Data, credits and licence
 
-**Vercel (recommended):** 1 vCPU and 2 GB of memory on the free plan, and
-cold starts of a few seconds.
+- **APTOS 2019 Blindness Detection** (Kaggle competition, photos from Aravind Eye Hospital), used under the competition rules. No APTOS images are included in this repository.
+- **[Diabetic Retinopathy Dataset](https://www.kaggle.com/datasets/sachinkumar413/diabetic-retinopathy-dataset)** by Sachin Kumar (Kaggle): 2,750 images, a 256x256 filtered subset of APTOS 2019. The older sample images (`Healthy.png`, `Mild.png`, `Severe.png`) come from it.
+- **IDRiD**: Porwal, P. et al. (2018). Indian Diabetic Retinopathy Image Dataset (IDRiD): a database for diabetic retinopathy screening research. *Data*, 3(3), 25. Licensed CC BY 4.0. Only the hard-exudate masks are used. The app's three sample photos are IDRiD test images, resized to 2048 pixels wide.
+- **DDR**: Li, T. et al. (2019). Diagnostic assessment of deep learning algorithms for diabetic retinopathy screening. *Information Sciences*, 501, 511 to 522. Licensed CC BY-NC-SA 4.0 by its authors; used for one experiment, not in the deployed models.
 
-1. On [vercel.com](https://vercel.com), choose Add New, then Project, and
-   import this GitHub repository. Vercel detects Flask from
-   `requirements.txt` and uses `vercel.json`.
-2. Deploy. No environment variables are needed; segmentation is on by
-   default (`ENABLE_SEGMENTATION=false` turns it off).
+Code licence: MIT, see [LICENSE](LICENSE). The datasets keep their own terms.
 
-Uploads are limited to 4.5 MB per request on Vercel's free plan, so the page
-shrinks photos larger than 2048 pixels in the browser before sending them.
+## Contact
 
-**Render:** 0.1 CPU and 512 MB on the free plan. The service sleeps after 15
-minutes without traffic and takes about a minute to wake. Set the start
-command to `gunicorn app:app --workers 1 --threads 1 --timeout 120`.
-
-## License
-
-MIT License. See LICENSE file for details.
-
-## Author
-
-Anurag Yadav — [github.com/Anurag-YadavIIH](https://github.com/Anurag-YadavIIH/retina-ai-detection)
+Anurag Yadav: [GitHub](https://github.com/Anurag-YadavIIH) · [LinkedIn](https://www.linkedin.com/in/anurag-yadav-ai)

@@ -118,7 +118,36 @@ body {
 }
 .image-grid__label { font-size: .85rem; font-weight: 600; margin-bottom: .5rem; text-align: center; }
 .image-grid__caption { font-size: .78rem; color: var(--text-muted); margin-top: .5rem; text-align: center; }
-.result-img { width: 100%; border-radius: 8px; border: 1px solid var(--border); object-fit: contain; }
+/* All three panels show the same eye crop, so they line up; click opens the full-size view. */
+.result-img {
+  width: 100%; object-fit: contain; background: #0b0b0b;
+  border-radius: 8px; border: 1px solid var(--border); cursor: zoom-in;
+}
+
+/* ── REFERRAL ADVICE ───────────────────────────── */
+.referral { border-radius: 8px; padding: .9rem 1rem; margin: 1rem 0 1.25rem; border: 1px solid; }
+.referral__title { font-weight: 700; font-size: 1.05rem; margin-bottom: .25rem; }
+.referral__detail { font-size: .85rem; }
+.referral--yes { background: #fef2f2; border-color: #fca5a5; color: #7f1d1d; }
+.referral--no  { background: #f0fdf4; border-color: #86efac; color: #14532d; }
+
+/* ── PHOTO-QUALITY WARNINGS ────────────────────── */
+.quality-warning {
+  background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px;
+  padding: .75rem 1rem; margin-bottom: 1.25rem; color: #78350f; font-size: .85rem;
+}
+.quality-warning__title { font-weight: 700; margin-bottom: .25rem; }
+.quality-warning ul { margin: 0; padding-left: 1.2rem; }
+
+/* ── FULL-SIZE VIEW ────────────────────────────── */
+.lightbox {
+  position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, .88);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 1rem; cursor: zoom-out;
+}
+.lightbox[hidden] { display: none; }
+.lightbox img { max-width: 96vw; max-height: 88vh; object-fit: contain; border-radius: 6px; }
+.lightbox__hint { color: #cbd5e1; font-size: .8rem; margin-top: .6rem; }
 
 /* ── ALL SCORES ────────────────────────────────── */
 .all-scores { margin-bottom: 1.5rem; }

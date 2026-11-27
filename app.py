@@ -125,8 +125,11 @@ def predict_route():
             "description":         result["description"],
             "color":               result["color"],
             "heatmap_url":         jpeg_data_url(result["heatmap_jpeg"]),
+            "original_url":        jpeg_data_url(result["original_jpeg"]),
             "exudate_overlay_url": exudate_overlay_url,
             "lesion_area_pct":     lesion_area_pct,
+            "referable":           result.get("referable"),
+            "quality_warnings":    result.get("quality_warnings", []),
         })
 
     except Exception as e:

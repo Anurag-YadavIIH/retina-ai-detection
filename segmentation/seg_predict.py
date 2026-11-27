@@ -17,6 +17,8 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
+from utils.fundus import fundus_box
+
 # ─────────────────────────────────────────────
 # CONFIGURATION
 # ─────────────────────────────────────────────
@@ -81,7 +83,7 @@ def load_seg_model():
 
     try:
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 1       # the free instance has 0.1 CPU
+        opts.intra_op_num_threads = int(os.environ.get("ORT_THREADS", "1"))   # see predict.py
         opts.inter_op_num_threads = 1
         opts.enable_cpu_mem_arena = False   # lower peak memory on a 512 MB box
         _session = ort.InferenceSession(str(MODEL_PATH), opts,
@@ -104,7 +106,8 @@ def segment_exudates(image_path):
     """
     Run hard-exudate segmentation on one image.
 
-    Returns {"overlay_jpeg": bytes, "lesion_area_pct": float} on success,
+    Returns {"overlay_jpeg": bytes, "lesion_area_pct": float} on success
+    (the overlay is cropped to the eye; the area is a share of the eye),
     or None if segmentation is disabled or unavailable, or if anything goes
     wrong. Never raises, and writes nothing to disk, so the app also runs on
     serverless hosts with a read-only filesystem.
@@ -126,8 +129,6 @@ def segment_exudates(image_path):
         # sigmoid(logit) > 0.5 is the same test as logit > 0
         pred_mask_small = (logits > 0).astype(np.float32)
 
-        lesion_area_pct = float(pred_mask_small.mean() * 100)
-
         # Display copy of the photo, capped in size, aspect ratio kept.
         display = image.copy()
         display.thumbnail((MAX_OVERLAY_SIDE, MAX_OVERLAY_SIDE), Image.BILINEAR)
@@ -136,6 +137,17 @@ def segment_exudates(image_path):
         # blur a mask (same rule as the training pipeline).
         mask_img = Image.fromarray((pred_mask_small * 255).astype(np.uint8))
         mask_display = mask_img.resize(display.size, resample=Image.NEAREST)
+
+        # Crop both to the eye, the same framing as the other two panels.
+        top, bottom, left, right = fundus_box(np.asarray(display))
+        display = display.crop((left, top, right, bottom))
+        mask_display = mask_display.crop((left, top, right, bottom))
+
+        # Lesion area as a share of the eye (pixels brighter than the dark
+        # border), not of the whole picture with its border.
+        eye = np.asarray(display.convert("L")) > 12
+        lesion = (np.asarray(mask_display) > 127) & eye
+        lesion_area_pct = float(lesion.sum() / max(eye.sum(), 1) * 100)
 
         # Inside the mask: photo * (1 - alpha) + orange * alpha. Outside: photo.
         tinted  = Image.blend(display, Image.new("RGB", display.size, OVERLAY_COLOR), OVERLAY_ALPHA)

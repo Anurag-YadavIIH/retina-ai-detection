@@ -1,0 +1,197 @@
+{
+  "arch": "resnet50",
+  "image_size": 512,
+  "split": "previous test and validation patients kept",
+  "diagnostics": {
+    "chance_grade_agreement": 0.2942475547390894,
+    "recipes": {
+      "ben32 | no crop": {
+        "top1_grade_agreement": 0.9883636363636363,
+        "median_best_sim": 0.7006769180297852
+      },
+      "ben32 | crop any>7": {
+        "top1_grade_agreement": 0.6156363636363636,
+        "median_best_sim": 0.5851199626922607
+      },
+      "ben32 | crop 2% rows": {
+        "top1_grade_agreement": 0.512,
+        "median_best_sim": 0.39227503538131714
+      },
+      "band64 | no crop": {
+        "top1_grade_agreement": 0.988,
+        "median_best_sim": 0.6622426509857178
+      },
+      "band64 | crop any>7": {
+        "top1_grade_agreement": 0.66,
+        "median_best_sim": 0.5262668132781982
+      },
+      "band64 | crop 2% rows": {
+        "top1_grade_agreement": 0.5327272727272727,
+        "median_best_sim": 0.28947603702545166
+      },
+      "band64-bgr | no crop": {
+        "top1_grade_agreement": 0.9883636363636363,
+        "median_best_sim": 0.6337435841560364
+      },
+      "band64-bgr | crop any>7": {
+        "top1_grade_agreement": 0.6647272727272727,
+        "median_best_sim": 0.49141672253608704
+      },
+      "band64-bgr | crop 2% rows": {
+        "top1_grade_agreement": 0.5330909090909091,
+        "median_best_sim": 0.26907581090927124
+      },
+      "band64-flip | crop any>7": {
+        "top1_grade_agreement": 0.6058181818181818,
+        "median_best_sim": 0.5263581871986389
+      }
+    },
+    "best_recipe": "ben32 | no crop",
+    "match_threshold": 0.3,
+    "matched": 1.0,
+    "matched_grade_agreement": 0.9883636363636363,
+    "mapping_trusted": true,
+    "duplicate_threshold": 0.9949998211860657,
+    "duplicate_threshold_note": "measured from 101 known duplicate pairs (5th percentile 1.0000)",
+    "known_duplicate_sims_percentiles_0_5_50": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "photos_kept": 3487,
+    "photos_dropped_contradictory": 79,
+    "test_to_train_nearest_sim_percentiles_50_95_99_max": [
+      0.9087,
+      0.9751,
+      0.9816,
+      0.9888
+    ]
+  },
+  "n_train": 2711,
+  "n_val": 384,
+  "n_test": 392,
+  "best_epoch": 20,
+  "val_kappa": 0.9019423978566644,
+  "referable_threshold": 0.5146759152412415,
+  "design_sensitivity": 0.93,
+  "test": {
+    "accuracy": 0.7831632653061225,
+    "macro_f1": 0.6965718085626553,
+    "kappa": 0.886600859585321,
+    "ref_sensitivity": 0.9214659685863874,
+    "ref_specificity": 0.8955223880597015,
+    "ref_roc_auc": 0.9506394727931026,
+    "ref_pr_auc": 0.9595744762130872,
+    "per_class_f1": {
+      "Mild": 0.611,
+      "Moderate": 0.713,
+      "No_DR": 0.99,
+      "Proliferate_DR": 0.708,
+      "Severe": 0.462
+    }
+  },
+  "test_ci95": {
+    "kappa": [
+      0.8480525037877312,
+      0.9184139746079296
+    ],
+    "macro_f1": [
+      0.6403878405986214,
+      0.7465623207961711
+    ],
+    "ref_sensitivity": [
+      0.8817733990147784,
+      0.9576775271512113
+    ],
+    "ref_specificity": [
+      0.8512740384615385,
+      0.93717277486911
+    ]
+  },
+  "same_patients": {
+    "n": 392,
+    "v3 this model (original photos, 512)": {
+      "accuracy": 0.7831632653061225,
+      "macro_f1": 0.6965718085626553,
+      "kappa": 0.886600859585321,
+      "ref_sensitivity": 0.8848167539267016,
+      "ref_specificity": 0.9154228855721394,
+      "ref_roc_auc": 0.9506394727931026,
+      "ref_pr_auc": 0.9595744762130872,
+      "per_class_f1": {
+        "Mild": 0.611,
+        "Moderate": 0.713,
+        "No_DR": 0.99,
+        "Proliferate_DR": 0.708,
+        "Severe": 0.462
+      }
+    },
+    "v2 previous Kaggle model (256 filtered)": {
+      "accuracy": 0.7244897959183674,
+      "macro_f1": 0.611622195748341,
+      "kappa": 0.8045900316553907,
+      "ref_sensitivity": 0.8115183246073299,
+      "ref_specificity": 0.9203980099502488,
+      "ref_roc_auc": 0.9527493422937668,
+      "ref_pr_auc": 0.9578451531519075,
+      "per_class_f1": {
+        "Mild": 0.533,
+        "Moderate": 0.649,
+        "No_DR": 0.98,
+        "Proliferate_DR": 0.507,
+        "Severe": 0.388
+      }
+    }
+  },
+  "fair_vs_original": {
+    "n": 70,
+    "v1 original model (last layer only)": {
+      "accuracy": 0.5857142857142857,
+      "macro_f1": 0.4481113577506474,
+      "kappa": 0.5666041275797373,
+      "ref_sensitivity": 0.75,
+      "ref_specificity": 0.8333333333333334,
+      "ref_roc_auc": 0.8933333333333333,
+      "ref_pr_auc": 0.888968405150265,
+      "per_class_f1": {
+        "Mild": 0.471,
+        "Moderate": 0.528,
+        "No_DR": 0.875,
+        "Proliferate_DR": 0.167,
+        "Severe": 0.2
+      }
+    },
+    "v3 this model (original photos, 512)": {
+      "accuracy": 0.8571428571428571,
+      "macro_f1": 0.8210997442455243,
+      "kappa": 0.9178311906092789,
+      "ref_sensitivity": 0.925,
+      "ref_specificity": 0.9333333333333333,
+      "ref_roc_auc": 0.9716666666666667,
+      "ref_pr_auc": 0.985029831554222,
+      "per_class_f1": {
+        "Mild": 0.706,
+        "Moderate": 0.826,
+        "No_DR": 1.0,
+        "Proliferate_DR": 0.824,
+        "Severe": 0.75
+      }
+    },
+    "v2 previous Kaggle model (256 filtered)": {
+      "accuracy": 0.7571428571428571,
+      "macro_f1": 0.6794712811128679,
+      "kappa": 0.8264788732394366,
+      "ref_sensitivity": 0.825,
+      "ref_specificity": 0.9666666666666667,
+      "ref_roc_auc": 0.9525,
+      "ref_pr_auc": 0.9713695697577278,
+      "per_class_f1": {
+        "Mild": 0.636,
+        "Moderate": 0.744,
+        "No_DR": 1.0,
+        "Proliferate_DR": 0.588,
+        "Severe": 0.429
+      }
+    }
+  }
+}

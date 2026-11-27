@@ -38,3 +38,11 @@ Thumbs.db
 # Kaggle credentials
 .kaggle/
 kaggle.json
+# Holding area for new models until the app is switched over (do not commit)
+model/v3/
+
+# Files the Claude app saves from chats
+Claude outputs/
+
+# Local instructions for the coding tool (kept out of the public repo)
+CLAUDE.md

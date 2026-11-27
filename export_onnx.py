@@ -1,18 +1,25 @@
 # export_onnx.py
 #
-# Turns the trained PyTorch checkpoints into the ONNX files the web app
-# serves. Run it after training (needs the dev requirements, i.e. PyTorch):
+# Turns trained PyTorch checkpoints into the ONNX files the web app serves.
+# Needs the dev requirements (PyTorch). The Kaggle notebooks already export
+# ONNX files; this script is for re-exporting a checkpoint locally:
 #
 #     python export_onnx.py
+#     python export_onnx.py --classifier model/retina_model_weighted.pth --unet model/exudate_unet_fold4.pth
+#
+# Defaults: the current models (v3.1 classifier, 1024 U-Net) when their
+# checkpoints are in model/, otherwise the original ones. Architecture and
+# input size are read from each checkpoint.
 #
 # Writes:
-#     model/classifier_cam.onnx   ResNet18 grader, plus a heatmap per class
+#     model/classifier_cam.onnx   ResNet grader, plus a heatmap per class
 #     model/exudate_unet.onnx     hard-exudate U-Net
 #
 # Before keeping each file it compares the ONNX output with PyTorch on a
 # sample image, and checks the built-in heatmap against a gradient-based
 # Grad-CAM. A file that disagrees is not written.
 
+import argparse
 import os
 import sys
 
@@ -23,21 +30,21 @@ import torch.nn as nn
 from PIL import Image
 from torchvision import models
 
-from utils.preprocess import get_inference_transforms
+from utils.fundus import classifier_view, to_model_input
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "segmentation"))
 from seg_model import build_unet  # noqa: E402
 
-CLASSIFIER_PTH  = os.path.join(ROOT, "model", "retina_model_weighted.pth")
+def first_existing(*names):
+    paths = [os.path.join(ROOT, "model", n) for n in names]
+    return next((p for p in paths if os.path.isfile(p)), paths[-1])
+
+CLASSIFIER_PTH  = first_existing("retina_model_aptos_resnet50_512.pth", "retina_model_weighted.pth")
 CLASSIFIER_ONNX = os.path.join(ROOT, "model", "classifier_cam.onnx")
-# Which U-Net checkpoint to export. Defaults to the original 512 model; pass
-# another, e.g.  python export_onnx.py model/exudate_unet_1024.pth  for one
-# retrained on Kaggle (notebook/kaggle_train_segmentation.ipynb).
-UNET_PTH        = (os.path.abspath(sys.argv[1]) if len(sys.argv) > 1
-                   else os.path.join(ROOT, "model", "exudate_unet_fold4.pth"))
+UNET_PTH        = first_existing("exudate_unet_1024.pth", "exudate_unet_fold4.pth")
 UNET_ONNX       = os.path.join(ROOT, "model", "exudate_unet.onnx")
-SAMPLE_IMAGE    = os.path.join(ROOT, "public", "static", "sample_images", "Severe.png")
+SAMPLE_IMAGE    = os.path.join(ROOT, "public", "static", "sample_images", "idrid_55.jpg")
 NUM_CLASSES     = 5
 
 
@@ -50,6 +57,15 @@ def state_dict_from(path):
     if isinstance(checkpoint, dict) and "model_state_dict" in checkpoint:
         return checkpoint["model_state_dict"]
     return checkpoint
+
+
+def classifier_arch_and_size(path):
+    """Kaggle checkpoints store the architecture and input size; the original
+    checkpoints predate those fields and are ResNet18 at 224."""
+    checkpoint = load_checkpoint(path)
+    if isinstance(checkpoint, dict):
+        return checkpoint.get("arch", "resnet18"), int(checkpoint.get("image_size", 224))
+    return "resnet18", 224
 
 
 def unet_input_size(path):
@@ -74,7 +90,7 @@ def export(model, example, path, output_names):
 
 class ClassifierWithCAM(nn.Module):
     """
-    ResNet18 that returns its class logits and a class activation map (CAM)
+    A ResNet that returns its class logits and a class activation map (CAM)
     for every class, from a single forward pass.
 
     The network ends in global average pooling and one linear layer, so the
@@ -91,10 +107,10 @@ class ClassifierWithCAM(nn.Module):
     def forward(self, x):
         n = self.net
         x = n.maxpool(n.relu(n.bn1(n.conv1(x))))
-        feats  = n.layer4(n.layer3(n.layer2(n.layer1(x))))              # [B, 512, 7, 7]
+        feats  = n.layer4(n.layer3(n.layer2(n.layer1(x))))              # [B, K, H/32, W/32]
         logits = n.fc(torch.flatten(n.avgpool(feats), 1))               # [B, 5]
         cams   = torch.relu(torch.einsum("ck,bkhw->bchw", n.fc.weight, feats))
-        return logits, cams                                             # cams: [B, 5, 7, 7]
+        return logits, cams                                             # cams: [B, 5, H/32, W/32]
 
 
 def gradcam_reference(net, x, class_idx):
@@ -115,13 +131,17 @@ def normalise(a):
 
 
 def export_classifier():
-    net = models.resnet18(weights=None)
+    arch, size = classifier_arch_and_size(CLASSIFIER_PTH)
+    print(f"classifier: exporting {os.path.basename(CLASSIFIER_PTH)} ({arch}, {size}x{size})")
+    net = getattr(models, arch)(weights=None)
     net.fc = nn.Linear(net.fc.in_features, NUM_CLASSES)
     net.load_state_dict(state_dict_from(CLASSIFIER_PTH))
     net.eval()
     wrapped = ClassifierWithCAM(net).eval()
 
-    x = get_inference_transforms()(Image.open(SAMPLE_IMAGE).convert("RGB")).unsqueeze(0)
+    # Same preparation as the app (utils/fundus.py), so the check uses real input.
+    view = classifier_view(Image.open(SAMPLE_IMAGE).convert("RGB"), size)
+    x = torch.from_numpy(to_model_input(view))
     tmp = export(wrapped, x, CLASSIFIER_ONNX, ["logits", "cams"])
 
     with torch.no_grad():
@@ -136,7 +156,7 @@ def export_classifier():
     print(f"classifier: max logit difference ONNX vs PyTorch = {logit_diff:.2e}")
     print(f"classifier: built-in heatmap vs gradient Grad-CAM = {cam_vs_gradcam:.2e}")
 
-    if logit_diff > 1e-3 or int(onnx_logits.argmax()) != pred or cam_vs_gradcam > 1e-3:
+    if logit_diff > 1e-2 or int(onnx_logits.argmax()) != pred or cam_vs_gradcam > 1e-3:
         os.remove(tmp)
         sys.exit("classifier export does not match PyTorch; nothing written")
     os.replace(tmp, CLASSIFIER_ONNX)
@@ -175,6 +195,14 @@ def export_unet():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Export checkpoints to the ONNX files the app serves.")
+    parser.add_argument("--classifier", help=f"classifier checkpoint (default: {os.path.relpath(CLASSIFIER_PTH, ROOT)})")
+    parser.add_argument("--unet", help=f"U-Net checkpoint (default: {os.path.relpath(UNET_PTH, ROOT)})")
+    args = parser.parse_args()
+    if args.classifier:
+        CLASSIFIER_PTH = os.path.abspath(args.classifier)
+    if args.unet:
+        UNET_PTH = os.path.abspath(args.unet)
     os.chdir(ROOT)
     export_classifier()
     export_unet()

@@ -54,7 +54,7 @@ def test_static_files_are_served():
 
 
 def test_prediction_end_to_end():
-    response = post_image("Severe.png")
+    response = post_image("idrid_55.jpg")
     assert response.status_code == 200
     result = response.get_json()
 
@@ -63,6 +63,7 @@ def test_prediction_end_to_end():
     assert abs(sum(result["all_scores"].values()) - 100) < 1.0
     assert 0 < result["confidence"] <= 100
     assert is_jpeg_data_url(result["heatmap_url"])
+    assert is_jpeg_data_url(result["original_url"])
 
     if result["exudate_overlay_url"] is not None:
         assert is_jpeg_data_url(result["exudate_overlay_url"])
@@ -72,7 +73,7 @@ def test_prediction_end_to_end():
 def test_nothing_is_written_to_the_project():
     # Serverless hosts have a read-only filesystem, and uploads must not be kept.
     before = project_files()
-    assert post_image("Mild.png").status_code == 200
+    assert post_image("idrid_65.jpg").status_code == 200
     assert project_files() == before
 
 
@@ -80,3 +81,36 @@ def test_rejects_non_image_upload():
     response = client.post("/predict", data={"file": (io.BytesIO(b"not an image"), "notes.txt")},
                            content_type="multipart/form-data")
     assert response.status_code == 400
+
+
+def test_crop_to_fundus_removes_black_border():
+    import numpy as np
+    from utils.fundus import crop_to_fundus
+    photo = np.zeros((300, 400, 3), np.uint8)
+    photo[50:250, 100:300] = 120                      # the "eye"
+    photo[10, 10] = 255                               # one noisy pixel in the border
+    assert crop_to_fundus(photo).shape == (200, 200, 3)
+
+
+def test_classifier_input_matches_training_size():
+    import predict
+    predict.load_model()
+    assert predict._input_size in (224, 512)
+
+
+def test_referral_advice_and_no_warnings_on_a_real_photo():
+    result = post_image("idrid_55.jpg").get_json()
+    ref = result["referable"]
+    assert ref is not None and isinstance(ref["refer"], bool)
+    assert 0 <= ref["probability"] <= 100 and ref["test_patients"] > 0
+    assert result["quality_warnings"] == []
+
+
+def test_quality_warnings_on_bad_photos():
+    from PIL import Image, ImageEnhance, ImageFilter
+    from utils.quality import warnings_for
+    photo = Image.open(os.path.join(SAMPLES, "idrid_65.jpg")).convert("RGB")
+    assert warnings_for(photo) == []
+    assert any("colour photo" in w for w in warnings_for(photo.convert("L").convert("RGB")))
+    assert any("dark" in w for w in warnings_for(ImageEnhance.Brightness(photo).enhance(0.2)))
+    assert any("blurred" in w for w in warnings_for(photo.filter(ImageFilter.GaussianBlur(8))))

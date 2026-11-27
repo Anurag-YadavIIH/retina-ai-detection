@@ -1,0 +1,10 @@
+{
+  "model": "v3.1: ResNet50, 512x512, trained on original APTOS 2019 photos cropped to the eye",
+  "referable_classes": ["Moderate", "Severe", "Proliferate_DR"],
+  "referable_threshold": 0.5147,
+  "threshold_rule": "highest threshold reaching 93% referable sensitivity on the validation set (384 patients)",
+  "test_patients": 392,
+  "test_sensitivity": 0.921,
+  "test_specificity": 0.896,
+  "source": "docs/results/classifier_v3.1_results.json"
+}
