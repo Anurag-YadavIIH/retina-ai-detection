@@ -1,0 +1,156 @@
+{
+  "what": "8-bit (static, per-channel QDQ) copy of the 1024 hard-exudate U-Net vs the full-precision model, 27 IDRiD test photos, Dice at full resolution",
+  "made_by": "quantize_unet.py (onnxruntime 1.22.1), calibrated on 14 IDRiD training photos (every 4th), MinMax ranges",
+  "kept_full_precision": [
+    "/encoder/conv1/Conv",
+    "/decoder/blocks.4/conv1/conv1.0/Conv",
+    "/decoder/blocks.4/conv2/conv2.0/Conv",
+    "/segmentation_head/segmentation_head.0/Conv"
+  ],
+  "dice_full_precision": {
+    "mean": 0.6781,
+    "median": 0.7169
+  },
+  "dice_8bit": {
+    "mean": 0.6773,
+    "median": 0.715
+  },
+  "per_photo_change": {
+    "mean": -0.0008,
+    "worst": -0.0242,
+    "best": 0.0116,
+    "better": 9,
+    "worse": 18
+  },
+  "per_photo": {
+    "IDRiD_55": {
+      "full": 0.8427,
+      "int8": 0.8414
+    },
+    "IDRiD_56": {
+      "full": 0.6891,
+      "int8": 0.6986
+    },
+    "IDRiD_57": {
+      "full": 0.4103,
+      "int8": 0.4114
+    },
+    "IDRiD_58": {
+      "full": 0.7595,
+      "int8": 0.7562
+    },
+    "IDRiD_59": {
+      "full": 0.6088,
+      "int8": 0.6203
+    },
+    "IDRiD_60": {
+      "full": 0.4169,
+      "int8": 0.4281
+    },
+    "IDRiD_61": {
+      "full": 0.753,
+      "int8": 0.7496
+    },
+    "IDRiD_62": {
+      "full": 0.7838,
+      "int8": 0.7833
+    },
+    "IDRiD_63": {
+      "full": 0.8055,
+      "int8": 0.8064
+    },
+    "IDRiD_64": {
+      "full": 0.736,
+      "int8": 0.737
+    },
+    "IDRiD_65": {
+      "full": 0.6674,
+      "int8": 0.6662
+    },
+    "IDRiD_66": {
+      "full": 0.8572,
+      "int8": 0.8571
+    },
+    "IDRiD_67": {
+      "full": 0.681,
+      "int8": 0.6753
+    },
+    "IDRiD_68": {
+      "full": 0.7626,
+      "int8": 0.7616
+    },
+    "IDRiD_69": {
+      "full": 0.3899,
+      "int8": 0.3892
+    },
+    "IDRiD_70": {
+      "full": 0.3147,
+      "int8": 0.3157
+    },
+    "IDRiD_71": {
+      "full": 0.8296,
+      "int8": 0.8292
+    },
+    "IDRiD_72": {
+      "full": 0.8428,
+      "int8": 0.8419
+    },
+    "IDRiD_73": {
+      "full": 0.7692,
+      "int8": 0.7638
+    },
+    "IDRiD_74": {
+      "full": 0.6948,
+      "int8": 0.697
+    },
+    "IDRiD_75": {
+      "full": 0.7169,
+      "int8": 0.7115
+    },
+    "IDRiD_76": {
+      "full": 0.7121,
+      "int8": 0.7054
+    },
+    "IDRiD_77": {
+      "full": 0.7157,
+      "int8": 0.715
+    },
+    "IDRiD_78": {
+      "full": 0.7572,
+      "int8": 0.7544
+    },
+    "IDRiD_79": {
+      "full": 0.8353,
+      "int8": 0.8353
+    },
+    "IDRiD_80": {
+      "full": 0.297,
+      "int8": 0.2728
+    },
+    "IDRiD_81": {
+      "full": 0.659,
+      "int8": 0.6629
+    }
+  },
+  "size_mb": {
+    "full": 97.7,
+    "int8": 24.7
+  },
+  "seconds_per_photo_1_thread": {
+    "full": 2.05,
+    "int8": 1.12
+  },
+  "rejected_alternatives": {
+    "unet_all_layers_8bit": {
+      "dice_mean": 0.6673,
+      "worst_photo_change": -0.108
+    },
+    "classifier_8bit": {
+      "photos": 54,
+      "same_grade": 46,
+      "referral_changed": 4,
+      "median_probability_change_points": 14,
+      "note": "IDRiD training photos not used for calibration; keeping conv1 and fc in full precision was worse (33 of 54 same grade, 8 referral changes). Classifier stays full precision."
+    }
+  }
+}

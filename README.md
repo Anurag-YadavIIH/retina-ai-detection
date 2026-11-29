@@ -90,7 +90,8 @@ Each test set is held out from training and model selection, and is scored once.
 - **A duplicate threshold that silently threw away a quarter of the data.** The first v3 run used a similarity threshold of 0.95 and merged about 1,000 photos, mostly different healthy eyes, as "duplicates". v3.1 measures the threshold from 101 known identical pairs (it came out at 0.995) and saves pictures of pairs at each similarity level so the choice can be checked by eye. [Duplicate pairs](docs/results/classifier_v3.1_duplicate_pairs.png).
 - **Choosing by validation, even when the test set disagrees a little.** The DDR model was 0.005 Dice higher on the IDRiD test but lower on validation, so it was not adopted. Picking whichever model scores best on the test set would quietly turn the test set into a validation set.
 - **A heatmap with no gradients.** ResNet ends in global average pooling and one linear layer, so Grad-CAM at the last block reduces exactly to a class activation map, `relu(sum_k w[c,k] * A_k)`. The exported model computes it in the same forward pass, checked against gradient-based Grad-CAM to within 2e-6. See [export_onnx.py](export_onnx.py).
-- **Serving without PyTorch.** With PyTorch, the app needed over 1 GB and crashed a 512 MB free server on its first prediction. Served with ONNX Runtime, the earlier models peaked at about 425 MB on a full-size photo. The current, larger models peak at about 820 MB, which fits Vercel's 2 GB; the deployed function, models included, is about 350 MB.
+- **Serving without PyTorch.** With PyTorch, the app needed over 1 GB and crashed a 512 MB free server on its first prediction. Served with ONNX Runtime, the earlier models peaked at about 425 MB on a full-size photo. The current, larger models peak at about 820 MB, which fits Vercel's 2 GB; the deployed function, models included, is about 350 MB, or about 275 MB with the 8-bit U-Net below.
+- **8 bits where it is safe, full precision where it is not.** Storing the U-Net's numbers in 8 bits instead of 32 makes it 4 times smaller (98 to 25 MB) and about twice as fast on a CPU (2.05 to 1.12 s per photo, one thread). The photo itself is not changed. Quantizing every layer cost 0.011 Dice; keeping the first layer and the last three in full precision brings that down to 0.001 (0.677 vs 0.678 on the 27 test photos, worst single photo 0.024 lower), so that version is served. For the classifier, 8 bits changed the grade on 8 of 54 photos and the referral advice on 4 (21 of 54 grades when its first and last layers were kept in full precision), so the classifier stays in full precision. [quantize_unet.py](quantize_unet.py) refuses to write the file if mean Dice drops by more than 0.01 or any photo's by more than 0.05; [results](docs/results/segmentation_1024_int8_results.json).
 - **Seeding matters.** Two "identical" unseeded segmentation runs gave validation Dice of 0.628 and 0.526. Everything is seeded now.
 
 ## Quick start
@@ -105,7 +106,7 @@ venv\Scripts\activate            # Windows
 # source venv/bin/activate       # macOS / Linux
 pip install -r requirements.txt  # web app only: ONNX Runtime, no PyTorch
 python app.py                    # then open http://localhost:5000
-python -m pytest -q              # 9 end-to-end tests
+python -m pytest -q              # 10 end-to-end tests
 ```
 
 **Retraining** is done in Kaggle notebooks on a free T4 GPU. Each notebook lists its inputs at the top, runs a preflight check before training, and exports an ONNX model for the app:
@@ -126,15 +127,16 @@ The original local pipeline (`train.py`, `evaluate.py`, `segmentation/seg_train_
 | `notebook/` | Kaggle training notebooks (current training pipeline) |
 | `docs/PROJECT_HISTORY.md` | Timeline, decisions, every result and every mistake caught |
 | `docs/results/` | Result files and figures from the latest runs |
-| `model/` | `classifier_cam.onnx` and `exudate_unet.onnx`, the models the app serves (checkpoints `.pth` are not in git) |
+| `model/` | `classifier_cam.onnx` and `exudate_unet_int8.onnx`, the models the app serves, and `exudate_unet.onnx`, the full-precision U-Net (checkpoints `.pth` are not in git) |
 | `export_onnx.py` | Exports a PyTorch checkpoint to ONNX and checks it against PyTorch |
+| `quantize_unet.py` | Makes the 8-bit U-Net and checks its Dice against full precision on the IDRiD test set |
 | `train.py`, `evaluate.py`, `segmentation/` | Original local training and evaluation code (v1, 512 U-Net) |
 | `tests/test_smoke.py` | End-to-end tests of the web app |
 | `vercel.json`, `Procfile`, `render.yaml` | Hosting settings |
 
 ## Status and limitations
 
-**Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. Nine end-to-end tests pass.
+**Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. The U-Net is served in 8 bits (Dice 0.677 vs 0.678), the classifier in full precision. Ten end-to-end tests pass.
 
 **Deployed** on Vercel (free plan, 2 GB). The Render free tier (512 MB) is too small for the current models.
 

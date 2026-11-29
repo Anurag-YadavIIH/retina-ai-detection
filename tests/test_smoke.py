@@ -114,3 +114,11 @@ def test_quality_warnings_on_bad_photos():
     assert any("colour photo" in w for w in warnings_for(photo.convert("L").convert("RGB")))
     assert any("dark" in w for w in warnings_for(ImageEnhance.Brightness(photo).enhance(0.2)))
     assert any("blurred" in w for w in warnings_for(photo.filter(ImageFilter.GaussianBlur(8))))
+
+
+def test_serves_8bit_segmentation_model():
+    # quantize_unet.py writes the 8-bit copy; vercel.json leaves the
+    # full-precision file out of the deployment, so the copy must be used.
+    from segmentation import seg_predict
+    assert seg_predict.MODEL_PATH.name == "exudate_unet_int8.onnx"
+    assert seg_predict.load_seg_model() is not None

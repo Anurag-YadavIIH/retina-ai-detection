@@ -3,7 +3,9 @@
 # Inference-only wrapper around the hard-exudate U-Net, for use by the Flask
 # app (app.py). Served with ONNX Runtime, like the classifier in predict.py,
 # so the web server never has to import PyTorch. model/exudate_unet.onnx is
-# generated from model/exudate_unet_fold4.pth by export_onnx.py.
+# generated from the trained checkpoint by export_onnx.py, and its 8-bit copy
+# model/exudate_unet_int8.onnx by quantize_unet.py. The 8-bit copy is served
+# when present: about twice as fast, Dice 0.677 vs 0.678 on the IDRiD test set.
 #
 # This feature is best-effort and MUST NOT break the classifier + heatmap
 # app if segmentation is disabled, the model file is missing, or anything
@@ -34,7 +36,9 @@ IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD  = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-MODEL_PATH   = PROJECT_ROOT / "model" / "exudate_unet.onnx"
+FULL_MODEL_PATH = PROJECT_ROOT / "model" / "exudate_unet.onnx"
+INT8_MODEL_PATH = PROJECT_ROOT / "model" / "exudate_unet_int8.onnx"
+MODEL_PATH   = INT8_MODEL_PATH if INT8_MODEL_PATH.is_file() else FULL_MODEL_PATH
 
 # Semi-transparent orange for the lesion overlay, visually distinct from
 # the heatmap's blue-green-yellow-red colour map.

@@ -75,11 +75,18 @@ Render free tier: 512 MB RAM, 0.1 CPU. PyTorch plus a full-resolution overlay ra
 - [x] App improvements (2026-11-28): referral advice from the validated threshold (0.5147: 92.1% sensitivity, 89.6% specificity on 392 test patients; `model/classifier_card.json`); photo-quality warnings (`utils/quality.py`; thresholds set on 81 real IDRiD photos, none of which trigger, and degraded copies, all of which do); square panels with click-to-enlarge; heatmap faded at the dark border and picture edge (7%), hotspots inside the eye kept. 9 tests pass. Found: on a dark, blurred photo the model still says Proliferative 84.5%, so the warnings matter; heatmaps sometimes highlight the eye's rim (possible shortcut).
 - [x] All three result panels cropped to the same eye region (`fundus_box`); lesion area now reported as a share of the eye, not of the whole picture. Checked: no OpenAI or other API use, no keys in the code, notebooks or git history; `.env` and `kaggle.json` ignored.
 - [x] Deployed on Vercel (2026-11-28, commit c01c898): https://retina-ai-detection.vercel.app. Live check from a browser: all three samples give the same grades and referral advice as locally, all panels returned; about 9 s for the first request and 6 to 7 s after (one shared CPU on the free plan, against 2.5 s locally).
-- [ ] Possible next: 8-bit quantised models for speed (re-check accuracy on the test sets), external validation of the classifier (e.g. IDRiD grading set).
+- [x] 8-bit models (2026-11-28): U-Net served in 8 bits (`quantize_unet.py`, `model/exudate_unet_int8.onnx`; Dice 0.6773 vs 0.6781, worst photo -0.024, 98 to 25 MB, 2.05 to 1.12 s per photo; whole request about 1.9 s vs 3.0 s locally, peak memory 646 vs 769 MB on the samples; Vercel bundle 73 MB smaller). Classifier stays full precision (8-bit: same grade on 46 of 54 photos, referral changed on 4). Results in `docs/results/segmentation_1024_int8_results.json`. 10 tests pass.
+- [ ] Measure the live demo's speed after the 8-bit deploy and update the README's "about 7 seconds".
+- [ ] Possible next: external validation of the classifier (e.g. IDRiD grading set).
 
 ## Session log
 
 Newest first. One entry per work session: date, what changed, results, decisions, what is next.
+
+### 2026-11-28
+- Moved training to v3.1 classifier (APTOS originals, ResNet50 at 512) and the 1024 U-Net; both served on Vercel (c01c898, live link 808a36f). Referral advice, photo-quality warnings, eye-cropped panels, README rewritten from `docs/results/`. Details under Key numbers and Open items.
+- 8-bit quantization (ONNX Runtime static QDQ, per-channel, U8 activations, S8 weights, MinMax, calibration on IDRiD training photos only). U-Net, all layers: Dice 0.6673 (-0.011, worst photo -0.108). U-Net with `/encoder/conv1/Conv` and the last three convs (decoder block 4 and segmentation head) kept in full precision: 0.6773 (-0.0008, worst -0.024), adopted. Classifier: 8-bit changed the grade on 8 of 54 photos and the referral on 4 (median probability change 14 points); keeping conv1 and fc in full precision was worse (21 of 54 changed). Classifier kept in full precision; it takes only about 0.3 s anyway.
+- Calibration note: with 14 photos, `CalibMaxIntermediateOutputs` must not divide 14 evenly in ORT 1.22 ("No data is collected"); 3 works. Percentile calibration ran out of memory.
 
 ### 2026-11-27
 - Found that the current classifier trained only its final layer (all convolutional layers frozen, 10 epochs): the main reason for kappa around 0.65.

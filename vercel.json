@@ -3,7 +3,7 @@
   "functions": {
     "app.py": {
       "maxDuration": 60,
-      "excludeFiles": "{public/**,model/*.pth,model/v3/**,dataset/**,notebook/**,docs/**,tests/**,venv/**,segmentation/*.png,segmentation/*.txt,segmentation/*.json,evaluation_results*.json,*.md,LICENSE}"
+      "excludeFiles": "{public/**,model/*.pth,model/exudate_unet.onnx,model/v3/**,dataset/**,notebook/**,docs/**,tests/**,venv/**,segmentation/*.png,segmentation/*.txt,segmentation/*.json,evaluation_results*.json,*.md,LICENSE}"
     }
   }
 }
