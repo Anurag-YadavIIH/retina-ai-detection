@@ -36,6 +36,7 @@ from utils.class_info import CLASS_NAMES, CLASS_LABELS, CLASS_DESCRIPTIONS, CLAS
 from utils.fundus import classifier_view, eye_display, eye_shape, to_model_input
 from utils.quality import warnings_for
 from utils import timing
+from utils.runtime import ort_threads
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH   = os.path.join(PROJECT_ROOT, "model", "classifier_cam.onnx")
@@ -43,9 +44,9 @@ MODEL_PATH   = os.path.join(PROJECT_ROOT, "model", "classifier_cam.onnx")
 # so they live next to it. Without this file no referral advice is shown.
 CARD_PATH    = os.path.join(PROJECT_ROOT, "model", "classifier_card.json")
 
-# ONNX Runtime threads. One is right for a tiny shared CPU (Render's free
-# 0.1 CPU); on Vercel (1 vCPU or more) set ORT_THREADS to use more.
-ORT_THREADS = int(os.environ.get("ORT_THREADS", "1"))
+# ONNX Runtime threads: one per CPU the server has, at most 4 (2 on Vercel,
+# 1 on Render's free 0.1 CPU). See utils/runtime.py; ORT_THREADS overrides.
+ORT_THREADS = ort_threads()
 
 _session = None
 _input_size = None

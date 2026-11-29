@@ -9,16 +9,17 @@
 #     timing.start()
 #     with timing.stage("classifier"):
 #         ...
-#     response.headers["Server-Timing"] = timing.header()
+#     response.headers["Server-Timing"] = timing.header(threads)
 #
 # Each request thread has its own record, so parallel requests (Flask's
 # development server, gunicorn threads) never mix their numbers. Outside a
 # request, stage() does nothing.
 
-import os
 import threading
 import time
 from contextlib import contextmanager
+
+from utils.runtime import cpu_limit
 
 _local = threading.local()
 
@@ -36,20 +37,6 @@ def stage(name):
         stages = getattr(_local, "stages", None)
         if stages is not None:
             stages.append((name, (time.perf_counter() - begin) * 1000))
-
-
-def cpu_limit():
-    """CPUs this process may really use: the container's CPU quota if set, else the CPUs it is allowed on."""
-    try:
-        quota, period = open("/sys/fs/cgroup/cpu.max").read().split()
-        if quota != "max":
-            return round(int(quota) / int(period), 2)
-    except (OSError, ValueError):
-        pass
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:   # Windows and macOS
-        return os.cpu_count()
 
 
 def header(threads):

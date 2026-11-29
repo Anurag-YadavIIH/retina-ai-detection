@@ -21,6 +21,7 @@ from PIL import Image
 
 from utils.fundus import fundus_box
 from utils import timing
+from utils.runtime import ort_threads
 
 # ─────────────────────────────────────────────
 # CONFIGURATION
@@ -88,7 +89,7 @@ def load_seg_model():
 
     try:
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = int(os.environ.get("ORT_THREADS", "1"))   # see predict.py
+        opts.intra_op_num_threads = ort_threads()   # see utils/runtime.py
         opts.inter_op_num_threads = 1
         opts.enable_cpu_mem_arena = False   # lower peak memory on a 512 MB box
         _session = ort.InferenceSession(str(MODEL_PATH), opts,
