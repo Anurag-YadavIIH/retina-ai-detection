@@ -12,7 +12,7 @@ A web app and training pipeline that grades diabetic retinopathy from a retinal 
 - **How:** every model version is tested on the same held-out patients, duplicate photos and contradictory labels are removed before splitting, each test set is used once, and results carry bootstrap confidence intervals.
 - **Built with:** Python, PyTorch, torchvision, segmentation-models-pytorch, ONNX Runtime, Flask, OpenCV, Kaggle GPUs.
 
-**Live demo:** [retina-ai-detection.vercel.app](https://retina-ai-detection.vercel.app). It runs on Vercel's free plan: about 7 seconds per photo, a few more for the first request after a quiet spell. Try it with one of the sample photos in [public/static/sample_images/](public/static/sample_images/).
+**Live demo:** [retina-ai-detection.vercel.app](https://retina-ai-detection.vercel.app). It runs on Vercel's free plan: about 6 seconds per photo, a few more for the first request after a quiet spell. Try it with one of the sample photos in [public/static/sample_images/](public/static/sample_images/).
 
 ![Segmentation on IDRiD test photos: best, median and worst cases](docs/results/segmentation_1024_test_examples.png)
 

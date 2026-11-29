@@ -76,7 +76,8 @@ Render free tier: 512 MB RAM, 0.1 CPU. PyTorch plus a full-resolution overlay ra
 - [x] All three result panels cropped to the same eye region (`fundus_box`); lesion area now reported as a share of the eye, not of the whole picture. Checked: no OpenAI or other API use, no keys in the code, notebooks or git history; `.env` and `kaggle.json` ignored.
 - [x] Deployed on Vercel (2026-11-28, commit c01c898): https://retina-ai-detection.vercel.app. Live check from a browser: all three samples give the same grades and referral advice as locally, all panels returned; about 9 s for the first request and 6 to 7 s after (one shared CPU on the free plan, against 2.5 s locally).
 - [x] 8-bit models (2026-11-28): U-Net served in 8 bits (`quantize_unet.py`, `model/exudate_unet_int8.onnx`; Dice 0.6773 vs 0.6781, worst photo -0.024, 98 to 25 MB, 2.05 to 1.12 s per photo; whole request about 1.9 s vs 3.0 s locally, peak memory 646 vs 769 MB on the samples; Vercel bundle 73 MB smaller). Classifier stays full precision (8-bit: same grade on 46 of 54 photos, referral changed on 4). Results in `docs/results/segmentation_1024_int8_results.json`. 10 tests pass.
-- [ ] Measure the live demo's speed after the 8-bit deploy and update the README's "about 7 seconds".
+- [x] Live speed after the 8-bit deploy (c6c0944, measured from India 2026-11-29): 5.9 to 6.7 s per sample photo once warm (was 6 to 7 s), 8.7 s for the first. Live lesion areas match the 8-bit model (idrid_55: 5.54%). The function runs in iad1 (US East); about 0.3 s is network, about 5 s is compute on Vercel's CPU against 1.9 s locally, so the 2x U-Net gain mostly does not show up live.
+- [ ] Possible next: add a Server-Timing header to see where the 5 s go on Vercel (photo decode, classifier, U-Net, heatmap, quality checks); try ORT_THREADS=2; consider region bom1.
 - [ ] Possible next: external validation of the classifier (e.g. IDRiD grading set).
 
 ## Session log
