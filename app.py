@@ -7,6 +7,10 @@
 # Run locally with:   python app.py   then visit http://localhost:5000
 # Deployed on Vercel (vercel.json) or Render (Procfile / render.yaml).
 #
+# Every prediction reply carries a Server-Timing header with the time spent
+# in each stage (browser developer tools, Network tab, Timing), used to see
+# where the time goes on the hosting server.
+#
 # The server keeps nothing: each upload is written to a temporary file,
 # analysed, and deleted before the response is sent. The heatmap and the
 # lesion overlay come back inside the JSON as data URLs. This is required on
@@ -21,7 +25,8 @@ import tempfile
 from flask import Flask, request, render_template, jsonify
 from werkzeug.utils import secure_filename
 
-from predict import predict, load_model
+from predict import predict, load_model, ORT_THREADS
+from utils import timing
 
 # Exudate segmentation is a best-effort add-on: if its dependencies or model
 # file are missing, the app must still work with classifier + heatmap only.
@@ -100,37 +105,43 @@ def predict_route():
     fd, temp_path = tempfile.mkstemp(suffix=suffix)   # in /tmp, writable on Vercel
     os.close(fd)
 
+    timing.start()
     try:
-        file.save(temp_path)
-        result = predict(temp_path)
+        with timing.stage("total"):
+            file.save(temp_path)
+            result = predict(temp_path)
 
-        # Segmentation is best-effort: segment_exudates() already returns
-        # None instead of raising; this try/except is defence in depth.
-        exudate_overlay_url = None
-        lesion_area_pct = None
-        try:
-            seg = segment_exudates(temp_path)
-            if seg is not None:
-                exudate_overlay_url = jpeg_data_url(seg["overlay_jpeg"])
-                lesion_area_pct = seg["lesion_area_pct"]
-        except Exception as e:
-            print(f"Segmentation error (ignored, classifier results still returned): {e}")
+            # Segmentation is best-effort: segment_exudates() already returns
+            # None instead of raising; this try/except is defence in depth.
+            exudate_overlay_url = None
+            lesion_area_pct = None
+            try:
+                seg = segment_exudates(temp_path)
+                if seg is not None:
+                    exudate_overlay_url = jpeg_data_url(seg["overlay_jpeg"])
+                    lesion_area_pct = seg["lesion_area_pct"]
+            except Exception as e:
+                print(f"Segmentation error (ignored, classifier results still returned): {e}")
 
-        return jsonify({
-            "success":             True,
-            "predicted_class":     result["predicted_class"],
-            "label":               result["label"],
-            "confidence":          result["confidence"],
-            "all_scores":          result["all_scores"],
-            "description":         result["description"],
-            "color":               result["color"],
-            "heatmap_url":         jpeg_data_url(result["heatmap_jpeg"]),
-            "original_url":        jpeg_data_url(result["original_jpeg"]),
-            "exudate_overlay_url": exudate_overlay_url,
-            "lesion_area_pct":     lesion_area_pct,
-            "referable":           result.get("referable"),
-            "quality_warnings":    result.get("quality_warnings", []),
-        })
+            with timing.stage("reply"):
+                response = jsonify({
+                    "success":             True,
+                    "predicted_class":     result["predicted_class"],
+                    "label":               result["label"],
+                    "confidence":          result["confidence"],
+                    "all_scores":          result["all_scores"],
+                    "description":         result["description"],
+                    "color":               result["color"],
+                    "heatmap_url":         jpeg_data_url(result["heatmap_jpeg"]),
+                    "original_url":        jpeg_data_url(result["original_jpeg"]),
+                    "exudate_overlay_url": exudate_overlay_url,
+                    "lesion_area_pct":     lesion_area_pct,
+                    "referable":           result.get("referable"),
+                    "quality_warnings":    result.get("quality_warnings", []),
+                })
+
+        response.headers["Server-Timing"] = timing.header(ORT_THREADS)
+        return response
 
     except Exception as e:
         # Full detail goes to the server log; visitors get a plain message.

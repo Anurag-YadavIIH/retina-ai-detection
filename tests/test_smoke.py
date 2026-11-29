@@ -122,3 +122,13 @@ def test_serves_8bit_segmentation_model():
     from segmentation import seg_predict
     assert seg_predict.MODEL_PATH.name == "exudate_unet_int8.onnx"
     assert seg_predict.load_seg_model() is not None
+
+
+def test_server_timing_header():
+    # Per-stage timings for the browser's developer tools (utils/timing.py).
+    response = post_image("idrid_65.jpg")
+    assert response.status_code == 200
+    header = response.headers.get("Server-Timing", "")
+    for stage in ("total", "photo", "classifier", "heatmap", "quality", "unet", "overlay", "reply"):
+        assert f"{stage};dur=" in header
+    assert "env;desc=" in header

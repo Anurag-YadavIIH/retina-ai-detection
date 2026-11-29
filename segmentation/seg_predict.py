@@ -20,6 +20,7 @@ import onnxruntime as ort
 from PIL import Image
 
 from utils.fundus import fundus_box
+from utils import timing
 
 # ─────────────────────────────────────────────
 # CONFIGURATION
@@ -116,49 +117,54 @@ def segment_exudates(image_path):
     wrong. Never raises, and writes nothing to disk, so the app also runs on
     serverless hosts with a read-only filesystem.
     """
-    session = load_seg_model()
+    with timing.stage("seg_load"):
+        session = load_seg_model()
     if session is None:
         return None
 
     try:
-        image = Image.open(image_path).convert("RGB")
+        with timing.stage("seg_photo"):
+            image = Image.open(image_path).convert("RGB")
 
         # Same preprocessing as training: bilinear resize to the model's
         # square input size, scale to 0-1, ImageNet normalisation.
-        small  = image.resize((_image_size, _image_size), Image.BILINEAR)
-        pixels = (np.asarray(small, dtype=np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD
-        model_input = pixels.transpose(2, 0, 1)[np.newaxis].astype(np.float32)
+        with timing.stage("seg_prep"):
+            small  = image.resize((_image_size, _image_size), Image.BILINEAR)
+            pixels = (np.asarray(small, dtype=np.float32) / 255.0 - IMAGENET_MEAN) / IMAGENET_STD
+            model_input = pixels.transpose(2, 0, 1)[np.newaxis].astype(np.float32)
 
-        logits = session.run(None, {"image": model_input})[0][0, 0]   # [size, size]
-        # sigmoid(logit) > 0.5 is the same test as logit > 0
-        pred_mask_small = (logits > 0).astype(np.float32)
+        with timing.stage("unet"):
+            logits = session.run(None, {"image": model_input})[0][0, 0]   # [size, size]
+        with timing.stage("overlay"):
+            # sigmoid(logit) > 0.5 is the same test as logit > 0
+            pred_mask_small = (logits > 0).astype(np.float32)
 
-        # Display copy of the photo, capped in size, aspect ratio kept.
-        display = image.copy()
-        display.thumbnail((MAX_OVERLAY_SIDE, MAX_OVERLAY_SIDE), Image.BILINEAR)
+            # Display copy of the photo, capped in size, aspect ratio kept.
+            display = image.copy()
+            display.thumbnail((MAX_OVERLAY_SIDE, MAX_OVERLAY_SIDE), Image.BILINEAR)
 
-        # Resize the binary mask to the display size with NEAREST, never
-        # blur a mask (same rule as the training pipeline).
-        mask_img = Image.fromarray((pred_mask_small * 255).astype(np.uint8))
-        mask_display = mask_img.resize(display.size, resample=Image.NEAREST)
+            # Resize the binary mask to the display size with NEAREST, never
+            # blur a mask (same rule as the training pipeline).
+            mask_img = Image.fromarray((pred_mask_small * 255).astype(np.uint8))
+            mask_display = mask_img.resize(display.size, resample=Image.NEAREST)
 
-        # Crop both to the eye, the same framing as the other two panels.
-        top, bottom, left, right = fundus_box(np.asarray(display))
-        display = display.crop((left, top, right, bottom))
-        mask_display = mask_display.crop((left, top, right, bottom))
+            # Crop both to the eye, the same framing as the other two panels.
+            top, bottom, left, right = fundus_box(np.asarray(display))
+            display = display.crop((left, top, right, bottom))
+            mask_display = mask_display.crop((left, top, right, bottom))
 
-        # Lesion area as a share of the eye (pixels brighter than the dark
-        # border), not of the whole picture with its border.
-        eye = np.asarray(display.convert("L")) > 12
-        lesion = (np.asarray(mask_display) > 127) & eye
-        lesion_area_pct = float(lesion.sum() / max(eye.sum(), 1) * 100)
+            # Lesion area as a share of the eye (pixels brighter than the dark
+            # border), not of the whole picture with its border.
+            eye = np.asarray(display.convert("L")) > 12
+            lesion = (np.asarray(mask_display) > 127) & eye
+            lesion_area_pct = float(lesion.sum() / max(eye.sum(), 1) * 100)
 
-        # Inside the mask: photo * (1 - alpha) + orange * alpha. Outside: photo.
-        tinted  = Image.blend(display, Image.new("RGB", display.size, OVERLAY_COLOR), OVERLAY_ALPHA)
-        overlay = Image.composite(tinted, display, mask_display)
+            # Inside the mask: photo * (1 - alpha) + orange * alpha. Outside: photo.
+            tinted  = Image.blend(display, Image.new("RGB", display.size, OVERLAY_COLOR), OVERLAY_ALPHA)
+            overlay = Image.composite(tinted, display, mask_display)
 
-        buffer = io.BytesIO()
-        overlay.save(buffer, format="JPEG", quality=90)
+            buffer = io.BytesIO()
+            overlay.save(buffer, format="JPEG", quality=90)
 
         return {
             "overlay_jpeg":    buffer.getvalue(),

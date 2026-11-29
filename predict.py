@@ -35,6 +35,7 @@ from PIL import Image, ImageFilter
 from utils.class_info import CLASS_NAMES, CLASS_LABELS, CLASS_DESCRIPTIONS, CLASS_COLORS
 from utils.fundus import classifier_view, eye_display, eye_shape, to_model_input
 from utils.quality import warnings_for
+from utils import timing
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH   = os.path.join(PROJECT_ROOT, "model", "classifier_cam.onnx")
@@ -173,13 +174,21 @@ def predict(image_path):
         quality_warnings plain-language photo-quality warnings (may be empty)
     """
     session = load_model()
-    image = Image.open(image_path).convert("RGB")
-    view = classifier_view(image, _input_size)
-
-    logits, cams = session.run(None, {"image": to_model_input(view)})
+    with timing.stage("photo"):
+        image = Image.open(image_path).convert("RGB")
+    with timing.stage("cls_prep"):
+        model_input = to_model_input(view := classifier_view(image, _input_size))
+    with timing.stage("classifier"):
+        logits, cams = session.run(None, {"image": model_input})
     probabilities = softmax(logits[0])
     pred_idx      = int(probabilities.argmax())
     predicted     = CLASS_NAMES[pred_idx]
+    with timing.stage("heatmap"):
+        heatmap = render_heatmap(view, cams[0, pred_idx], eye_shape(image) if _input_size != 224 else None)
+    with timing.stage("eye_crop"):
+        original = jpeg_bytes(eye_display(image) if _input_size != 224 else Image.fromarray(view))
+    with timing.stage("quality"):
+        warnings = warnings_for(image)
 
     return {
         "predicted_class": predicted,
@@ -188,9 +197,8 @@ def predict(image_path):
         "all_scores":      {CLASS_NAMES[i]: round(float(p) * 100, 1) for i, p in enumerate(probabilities)},
         "description":     CLASS_DESCRIPTIONS[predicted],
         "color":           CLASS_COLORS[predicted],
-        "heatmap_jpeg":    render_heatmap(view, cams[0, pred_idx],
-                                          eye_shape(image) if _input_size != 224 else None),
-        "original_jpeg":   jpeg_bytes(eye_display(image) if _input_size != 224 else Image.fromarray(view)),
+        "heatmap_jpeg":    heatmap,
+        "original_jpeg":   original,
         "referable":        referral(probabilities),
-        "quality_warnings": warnings_for(image),
+        "quality_warnings": warnings,
     }
