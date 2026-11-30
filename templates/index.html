@@ -61,6 +61,16 @@
       <p class="loading__sub">Running deep learning inference + Grad-CAM</p>
     </section>
 
+    <!-- ── NOT A FUNDUS PHOTO ───────────────────── -->
+    <section class="card not-fundus-card" id="not-fundus-section" style="display:none">
+      <h2 class="card__title">This doesn't look like a retinal photo</h2>
+      <p class="not-fundus__text" id="not-fundus-text"></p>
+      <p class="not-fundus__hint">The models give a grade for any picture, so a grade for something
+        that is not a retina would be meaningless. If this really is a fundus photo, you can still analyse it.</p>
+      <button class="btn btn--primary" id="choose-another-btn">Choose Another Photo</button>
+      <button class="btn btn--secondary" id="analyse-anyway-btn">Analyse Anyway</button>
+    </section>
+
     <!-- ── RESULTS CARD ─────────────────────────── -->
     <section class="card results-card" id="results-section" style="display:none">
 
@@ -177,6 +187,7 @@
     const loadingSection = document.getElementById("loading-section");
     const resultsSection = document.getElementById("results-section");
     const newAnalysisBtn = document.getElementById("new-analysis-btn");
+    const notFundusSection = document.getElementById("not-fundus-section");
 
     let selectedFile = null;
     let runId = 0;   // ignores a late overlay from an earlier photo
@@ -229,10 +240,13 @@
       uploadSection.style.display  = "block";
       loadingSection.style.display = "none";
       resultsSection.style.display = "none";
+      notFundusSection.style.display = "none";
     }
 
     resetBtn.addEventListener("click", resetToUpload);
     newAnalysisBtn.addEventListener("click", resetToUpload);
+    document.getElementById("choose-another-btn").addEventListener("click", resetToUpload);
+    document.getElementById("analyse-anyway-btn").addEventListener("click", () => analyse(true));
 
     // ── SHRINK LARGE PHOTOS BEFORE UPLOAD ──────────────────
     // Fundus cameras produce photos of several megabytes. Hosting limits
@@ -267,13 +281,17 @@
     }
 
     // ── SUBMIT / ANALYSE ───────────────────────────────────
-    analyzeBtn.addEventListener("click", async () => {
+    analyzeBtn.addEventListener("click", () => analyse(false));
+
+    // force: analyse even if the server says this is not a fundus photo
+    async function analyse(force) {
       if (!selectedFile) return;
 
       // Show loading, hide everything else
       uploadSection.style.display  = "none";
       loadingSection.style.display = "block";
       resultsSection.style.display = "none";
+      notFundusSection.style.display = "none";
 
       // The same photo goes to two endpoints at once: /predict for the grade,
       // heatmap and referral advice, and /segment for the lesion overlay.
@@ -286,6 +304,10 @@
       gradeForm.append("segmentation", "separate");
       const segForm = new FormData();
       segForm.append("file", photo);
+      if (force) {
+        gradeForm.append("force", "1");
+        segForm.append("force", "1");
+      }
       const segRequest = fetch("/segment", { method: "POST", body: segForm })
         .then(r => r.ok ? r.json() : null)
         .catch(() => null);
@@ -304,6 +326,14 @@
 
         const data = await response.json();
 
+        if (data.not_fundus) {
+          if (run !== runId) return;
+          loadingSection.style.display = "none";
+          document.getElementById("not-fundus-text").textContent = data.error;
+          notFundusSection.style.display = "block";
+          return;
+        }
+
         if (!response.ok || data.error) {
           alert("Error: " + (data.error || "Unknown error"));
           resetToUpload();
@@ -318,7 +348,7 @@
         alert("Network error: " + err.message);
         resetToUpload();
       }
-    });
+    }
 
     // ── RENDER THE LESION OVERLAY ──────────────────────────
     // Hides the panel rather than showing a broken image if segmentation is

@@ -157,3 +157,39 @@ def test_segment_rejects_non_images():
     response = client.post("/segment", data={"file": (io.BytesIO(b"hello"), "notes.txt")},
                            content_type="multipart/form-data")
     assert response.status_code == 400
+
+
+def jpeg_upload(image):
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG")
+    buffer.seek(0)
+    return buffer
+
+
+def test_pictures_that_are_not_fundus_photos_get_no_grade():
+    # A green, evenly lit picture (like the bamboo forest that once came back
+    # as "Proliferative DR") and a greyscale copy of a real fundus photo.
+    from PIL import Image
+    green = Image.new("RGB", (600, 400), (70, 120, 40))
+    grey = Image.open(os.path.join(SAMPLES, "idrid_65.jpg")).convert("L").convert("RGB")
+    for picture in (green, grey):
+        for route in ("/predict", "/segment"):
+            response = client.post(route, data={"file": (jpeg_upload(picture), "x.jpg")},
+                                   content_type="multipart/form-data")
+            assert response.status_code == 422
+            body = response.get_json()
+            assert body["not_fundus"] is True and "predicted_class" not in body
+
+    # The user can still ask for a grade; the warning then comes with it.
+    response = client.post("/predict", data={"file": (jpeg_upload(grey), "x.jpg"), "force": "1"},
+                           content_type="multipart/form-data")
+    assert response.status_code == 200
+    assert any("colour photo" in w for w in response.get_json()["quality_warnings"])
+
+
+def test_real_fundus_photos_pass_the_gate_even_when_dark_or_blurred():
+    from PIL import Image, ImageEnhance, ImageFilter
+    from utils.quality import fundus_problem
+    photo = Image.open(os.path.join(SAMPLES, "idrid_75.jpg"))
+    for picture in (photo, ImageEnhance.Brightness(photo).enhance(0.3), photo.filter(ImageFilter.GaussianBlur(8))):
+        assert fundus_problem(picture) is None

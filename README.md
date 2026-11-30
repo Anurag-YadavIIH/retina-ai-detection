@@ -92,6 +92,7 @@ Each test set is held out from training and model selection, and is scored once.
 - **A heatmap with no gradients.** ResNet ends in global average pooling and one linear layer, so Grad-CAM at the last block reduces exactly to a class activation map, `relu(sum_k w[c,k] * A_k)`. The exported model computes it in the same forward pass, checked against gradient-based Grad-CAM to within 2e-6. See [export_onnx.py](export_onnx.py).
 - **Serving without PyTorch.** With PyTorch, the app needed over 1 GB and crashed a 512 MB free server on its first prediction. Served with ONNX Runtime, the earlier models peaked at about 425 MB on a full-size photo. The current, larger models peak at about 820 MB, which fits Vercel's 2 GB; the deployed function, models included, is about 350 MB, or about 275 MB with the 8-bit U-Net below.
 - **8 bits where it is safe, full precision where it is not.** Storing the U-Net's numbers in 8 bits instead of 32 makes it 4 times smaller (98 to 25 MB) and about twice as fast on a CPU (2.05 to 1.12 s per photo, one thread). The photo itself is not changed. Quantizing every layer cost 0.011 Dice; keeping the first layer and the last three in full precision brings that down to 0.001 (0.677 vs 0.678 on the 27 test photos, worst single photo 0.024 lower), so that version is served. For the classifier, 8 bits changed the grade on 8 of 54 photos and the referral advice on 4 (21 of 54 grades when its first and last layers were kept in full precision), so the classifier stays in full precision. [quantize_unet.py](quantize_unet.py) refuses to write the file if mean Dice drops by more than 0.01 or any photo's by more than 0.05; [results](docs/results/segmentation_1024_int8_results.json).
+- **A bamboo forest graded "Proliferative DR, refer".** Classifiers give a grade for any picture, and the original quality check (is the picture reddish?) let a yellow-green forest path through. The app now checks two measured features before grading: the corners of a fundus photo are black (0 to 2.3 out of 255 on 82 real photos, 13 or more on 13 non-retina photos) and red clearly outweighs green inside the eye (1.65 to 3.15 against 0.82 to 1.84). No real photo is blocked, every non-retina photo fails at least one test, and the user can still choose "Analyse anyway". See [utils/quality.py](utils/quality.py).
 - **Seeding matters.** Two "identical" unseeded segmentation runs gave validation Dice of 0.628 and 0.526. Everything is seeded now.
 
 ## Quick start
@@ -106,7 +107,7 @@ venv\Scripts\activate            # Windows
 # source venv/bin/activate       # macOS / Linux
 pip install -r requirements.txt  # web app only: ONNX Runtime, no PyTorch
 python app.py                    # then open http://localhost:5000
-python -m pytest -q              # 13 end-to-end tests
+python -m pytest -q              # 15 end-to-end tests
 ```
 
 **Retraining** is done in Kaggle notebooks on a free T4 GPU. Each notebook lists its inputs at the top, runs a preflight check before training, and exports an ONNX model for the app:
@@ -136,7 +137,7 @@ The original local pipeline (`train.py`, `evaluate.py`, `segmentation/seg_train_
 
 ## Status and limitations
 
-**Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. The U-Net is served in 8 bits (Dice 0.677 vs 0.678), the classifier in full precision. The page sends the photo to `/predict` (grade, heatmap, referral advice) and `/segment` (lesion overlay) at the same time, so the grade appears before the slower segmentation finishes. Thirteen end-to-end tests pass.
+**Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. The U-Net is served in 8 bits (Dice 0.677 vs 0.678), the classifier in full precision. The page sends the photo to `/predict` (grade, heatmap, referral advice) and `/segment` (lesion overlay) at the same time, so the grade appears before the slower segmentation finishes. Pictures that do not look like a fundus photo get no grade unless the user asks for one anyway. Fifteen end-to-end tests pass.
 
 **Deployed** on Vercel (free plan, 2 GB). The Render free tier (512 MB) is too small for the current models.
 
@@ -154,7 +155,7 @@ I designed the experiments, ran the training on Kaggle and decided which models 
 ## Data, credits and licence
 
 - **APTOS 2019 Blindness Detection** (Kaggle competition, photos from Aravind Eye Hospital), used under the competition rules. No APTOS images are included in this repository.
-- **[Diabetic Retinopathy Dataset](https://www.kaggle.com/datasets/sachinkumar413/diabetic-retinopathy-dataset)** by Sachin Kumar (Kaggle): 2,750 images, a 256x256 filtered subset of APTOS 2019. The older sample images (`Healthy.png`, `Mild.png`, `Severe.png`) come from it.
+- **[Diabetic Retinopathy Dataset](https://www.kaggle.com/datasets/sachinkumar413/diabetic-retinopathy-dataset)** by Sachin Kumar (Kaggle): 2,750 images, a 256x256 filtered subset of APTOS 2019. The older sample images (`Healthy.png`, `Mild.png`, `Severe.png`) come from it; they are filtered images, so the app now flags them as not ordinary fundus photos.
 - **IDRiD**: Porwal, P. et al. (2018). Indian Diabetic Retinopathy Image Dataset (IDRiD): a database for diabetic retinopathy screening research. *Data*, 3(3), 25. Licensed CC BY 4.0. Only the hard-exudate masks are used. The app's three sample photos are IDRiD test images, resized to 2048 pixels wide.
 - **DDR**: Li, T. et al. (2019). Diagnostic assessment of deep learning algorithms for diabetic retinopathy screening. *Information Sciences*, 501, 511 to 522. Licensed CC BY-NC-SA 4.0 by its authors; used for one experiment, not in the deployed models.
 

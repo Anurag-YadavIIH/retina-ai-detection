@@ -1,10 +1,18 @@
 # utils/quality.py
 #
-# Simple photo-quality checks shown as warnings next to the result. They do
-# not block a prediction: the model still runs, but the user is told when a
-# photo does not look like what the model was trained on. Thresholds were
-# set on real IDRiD fundus photos (none should trigger) and on deliberately
-# degraded copies (blurred, darkened, greyscale, filtered, random noise).
+# Photo checks, in two parts:
+#
+#   fundus_problem(image)  Is this a retinal (fundus) photo at all? If not,
+#                          the app does not show a grade unless the user asks
+#                          for one anyway: the models answer every input with
+#                          a grade, and a bamboo forest once came back as
+#                          "Proliferative DR, refer to a specialist".
+#   warnings_for(image)    Quality warnings shown next to the result (very
+#                          dark, blurred). They never block a prediction.
+#
+# Every threshold was set on measured photos: 81 IDRiD fundus photos and one
+# more from scikit-image (none may trigger), degraded copies of them, and 13
+# photos that are not of a retina (each must fail at least one test).
 # No PyTorch or OpenCV import, so the web server stays small.
 
 import numpy as np
@@ -20,6 +28,22 @@ from utils.fundus import crop_to_fundus
 MIN_REDNESS   = 0.12    # colour fundus photos are orange-red: red well above blue
 MIN_BRIGHTNESS = 35     # mean brightness of the eye, 0 to 255
 MIN_SHARPNESS = 2.5     # detail left in the eye after removing smooth shading
+
+# Is it a fundus photo? A fundus camera shows the retina as a round,
+# orange-red disc on a black background. Measured:
+#   corner brightness (0-255)  82 fundus photos 0 to 2.3; not-retina photos 13
+#                              to 255 (bamboo 45, a rocket at night 32)
+#   red / green inside the eye 82 fundus photos 1.65 to 3.15; not-retina photos
+#                              0.82 to 1.84 (bamboo 0.82, a cup of coffee 1.84)
+# Every not-retina photo fails at least one test, most fail two. Already
+# filtered images (the Ben Graham-filtered Kaggle set: grey corners 127 to
+# 137, red/green about 1.05) fail too: the current model was trained on
+# ordinary photos.
+MAX_CORNER_BRIGHTNESS = 30
+MIN_RED_GREEN         = 1.3
+NOT_FUNDUS = ("This does not look like a colour photo of the retina (a fundus photo): "
+              "an orange-red, round view of the back of the eye on a dark background. "
+              "Images that were already filtered or enhanced are not suitable either.")
 
 
 def measure(image, size=512):
@@ -42,12 +66,39 @@ def measure(image, size=512):
             "brightness": float(lum[inside].mean()), "sharpness": sharpness}
 
 
+def fundus_measure(image):
+    """Corner brightness of the whole picture and red/green ratio inside the eye (see the thresholds above)."""
+    small = image.convert("RGB")
+    small.thumbnail((512, 512))
+    rgb = np.asarray(small)
+    lum = rgb.astype(np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    h, w = lum.shape
+    ch, cw = max(2, h // 12), max(2, w // 12)
+    corners = np.concatenate([lum[:ch, :cw].ravel(), lum[:ch, -cw:].ravel(),
+                              lum[-ch:, :cw].ravel(), lum[-ch:, -cw:].ravel()])
+    eye = crop_to_fundus(rgb).astype(np.float32)
+    inside = eye @ np.array([0.299, 0.587, 0.114], dtype=np.float32) > 12
+    red, green = (eye[..., k][inside].mean() if inside.any() else 0.0 for k in (0, 1))
+    return {"corner_brightness": float(np.median(corners)), "red_green": float(red / (green + 1e-6))}
+
+
+def fundus_problem(image):
+    """None if the picture looks like a fundus photo, otherwise a plain-language reason."""
+    m = fundus_measure(image)
+    q = measure(image)
+    if (m["corner_brightness"] > MAX_CORNER_BRIGHTNESS or m["red_green"] < MIN_RED_GREEN
+            or q["eye_fraction"] < 0.2 or q["redness"] < MIN_REDNESS):
+        return NOT_FUNDUS
+    return None
+
+
 def warnings_for(image):
     """Plain-language warnings for the user; an empty list means none."""
     m = measure(image)
     out = []
-    if m["eye_fraction"] < 0.2 or m["redness"] < MIN_REDNESS:
-        out.append("This does not look like a colour photo of the retina, so the result may be meaningless.")
+    problem = fundus_problem(image)
+    if problem:      # only reached when the user asked for a grade anyway
+        out.append(problem + " The result may be meaningless.")
     if m["brightness"] < MIN_BRIGHTNESS:
         out.append("The photo is very dark, which can hide lesions.")
     if m["sharpness"] < MIN_SHARPNESS:

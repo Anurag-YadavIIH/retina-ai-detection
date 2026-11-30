@@ -188,3 +188,6 @@ body {
   .image-grid { grid-template-columns: 1fr; }
   .header__title { font-size: 1.5rem; }
 }
+/* Shown instead of a grade when the picture is not a fundus photo */
+.not-fundus__text { margin-bottom: .75rem; }
+.not-fundus__hint { color: var(--text-muted); font-size: .9rem; margin-bottom: 1.25rem; }

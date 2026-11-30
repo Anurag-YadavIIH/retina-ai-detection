@@ -27,10 +27,12 @@ import os
 import tempfile
 
 from flask import Flask, request, render_template, jsonify
+from PIL import Image
 from werkzeug.utils import secure_filename
 
 from predict import predict, load_model, ORT_THREADS
 from utils import timing
+from utils.quality import fundus_problem
 
 # Exudate segmentation is a best-effort add-on: if its dependencies or model
 # file are missing, the app must still work with classifier + heatmap only.
@@ -104,7 +106,12 @@ def analyse(file, steps):
     Save the upload to a temporary file, run steps(temp_path) -> dict, and
     reply with it as JSON plus the Server-Timing header. The file is deleted
     before the reply is sent.
+
+    Unless the form says force=1, a picture that does not look like a fundus
+    photo gets a 422 reply with the reason (not_fundus: true) instead of a
+    grade. The page then offers to analyse it anyway.
     """
+    forced = request.form.get("force") == "1"
     suffix = os.path.splitext(secure_filename(file.filename))[1] or ".img"
     fd, temp_path = tempfile.mkstemp(suffix=suffix)   # in /tmp, writable on Vercel
     os.close(fd)
@@ -113,6 +120,11 @@ def analyse(file, steps):
     try:
         with timing.stage("total"):
             file.save(temp_path)
+            if not forced:
+                with timing.stage("fundus_check"):
+                    problem = fundus_problem(Image.open(temp_path))
+                if problem:
+                    return jsonify({"error": problem, "not_fundus": True}), 422
             body = steps(temp_path)
             with timing.stage("reply"):
                 response = jsonify(body)
