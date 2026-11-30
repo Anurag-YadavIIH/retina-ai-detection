@@ -88,6 +88,11 @@ Render free tier: 512 MB RAM, 0.1 CPU. PyTorch plus a full-resolution overlay ra
 
 Newest first. One entry per work session: date, what changed, results, decisions, what is next.
 
+### 2026-11-29 and 2026-11-30 (project paused after this)
+- Speed: 8-bit U-Net live (c6c0944); Server-Timing header (5797bdf) showed the U-Net at 2.7 s on Vercel and about 1.5 s of travel to US East; one thread per CPU and Mumbai region (966011c); grade and lesion outline as two parallel requests (2e77b5e). Live: grade at 2 to 3 s, outline at about 4 s (was 6 to 7 s for everything).
+- A bamboo forest photo was graded "Proliferative DR, refer": added the not-a-fundus gate with an "Analyse anyway" option (a1895aa). Details under Open items.
+- README brought up to date and the project paused. To resume: read this file and the open items; the models, notebooks and results are all in the repo, and the checkpoints (.pth) are in model/ locally, not in git.
+
 ### 2026-11-28
 - Moved training to v3.1 classifier (APTOS originals, ResNet50 at 512) and the 1024 U-Net; both served on Vercel (c01c898, live link 808a36f). Referral advice, photo-quality warnings, eye-cropped panels, README rewritten from `docs/results/`. Details under Key numbers and Open items.
 - 8-bit quantization (ONNX Runtime static QDQ, per-channel, U8 activations, S8 weights, MinMax, calibration on IDRiD training photos only). U-Net, all layers: Dice 0.6673 (-0.011, worst photo -0.108). U-Net with `/encoder/conv1/Conv` and the last three convs (decoder block 4 and segmentation head) kept in full precision: 0.6773 (-0.0008, worst -0.024), adopted. Classifier: 8-bit changed the grade on 8 of 54 photos and the referral on 4 (median probability change 14 points); keeping conv1 and fc in full precision was worse (21 of 54 changed). Classifier kept in full precision; it takes only about 0.3 s anyway.

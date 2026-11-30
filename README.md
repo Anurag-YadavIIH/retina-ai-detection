@@ -12,7 +12,7 @@ A web app and training pipeline that grades diabetic retinopathy from a retinal 
 - **How:** every model version is tested on the same held-out patients, duplicate photos and contradictory labels are removed before splitting, each test set is used once, and results carry bootstrap confidence intervals.
 - **Built with:** Python, PyTorch, torchvision, segmentation-models-pytorch, ONNX Runtime, Flask, OpenCV, Kaggle GPUs.
 
-**Live demo:** [retina-ai-detection.vercel.app](https://retina-ai-detection.vercel.app). It runs on Vercel's free plan: about 4 seconds per photo, a few more for the first request after a quiet spell. Try it with one of the sample photos in [public/static/sample_images/](public/static/sample_images/).
+**Live demo:** [retina-ai-detection.vercel.app](https://retina-ai-detection.vercel.app). It runs on Vercel's free plan: the grade appears in about 2 to 3 seconds and the lesion outline at about 4, a few seconds more for the first request after a quiet spell. Try it with one of the sample photos in [public/static/sample_images/](public/static/sample_images/).
 
 ![Segmentation on IDRiD test photos: best, median and worst cases](docs/results/segmentation_1024_test_examples.png)
 
@@ -27,10 +27,11 @@ Diabetes can damage the small blood vessels at the back of the eye. Doctors grad
 - Upload a fundus photo (drag and drop). The browser shrinks very large photos before sending them.
 - Get a suggested DR grade with a confidence score and the probability of each grade.
 - Get screening advice: refer to an eye specialist or not. Referral is advised when the chance of Moderate-or-worse disease reaches 51.5%, the level that caught 92.1% of referable eyes and cleared 89.6% of the others on the 392 test patients (stored with the model in `model/classifier_card.json`).
-- Get a warning when the photo does not look like a colour fundus photo, or is very dark or blurred. The result is still shown, but on such photos the model can be confidently wrong.
+- Pictures that do not look like a fundus photo (a landscape, a scanned page, an already filtered image) get no grade, because the model would grade them anyway. An "Analyse anyway" button is there for real photos the check gets wrong.
+- Get a warning when the photo is very dark or blurred. The result is still shown, but on such photos the model can be confidently wrong.
 - See a heatmap of the regions that drove the grade (Grad-CAM, computed in the same pass as the grade). Colour is faded out at the dark border and the edge of the picture; hotspots inside the eye are always shown.
 - Click any result image to see it full size.
-- See hard exudates outlined in orange, with the lesion area as a share of the eye. All three result images show the same crop of the eye, so they line up.
+- See hard exudates outlined in orange, with the lesion area as a share of the eye. All three result images show the same crop of the eye, so they line up. The grade is shown first; the outline, from the slower segmentation model, follows a moment later.
 - Nothing is stored: each photo is analysed from a temporary file that is deleted before the reply is sent.
 - Three sample photos to try are in [public/static/sample_images/](public/static/sample_images/) (`idrid_55.jpg`, `idrid_65.jpg`, `idrid_75.jpg`, from the IDRiD test set).
 
@@ -92,6 +93,7 @@ Each test set is held out from training and model selection, and is scored once.
 - **A heatmap with no gradients.** ResNet ends in global average pooling and one linear layer, so Grad-CAM at the last block reduces exactly to a class activation map, `relu(sum_k w[c,k] * A_k)`. The exported model computes it in the same forward pass, checked against gradient-based Grad-CAM to within 2e-6. See [export_onnx.py](export_onnx.py).
 - **Serving without PyTorch.** With PyTorch, the app needed over 1 GB and crashed a 512 MB free server on its first prediction. Served with ONNX Runtime, the earlier models peaked at about 425 MB on a full-size photo. The current, larger models peak at about 820 MB, which fits Vercel's 2 GB; the deployed function, models included, is about 350 MB, or about 275 MB with the 8-bit U-Net below.
 - **8 bits where it is safe, full precision where it is not.** Storing the U-Net's numbers in 8 bits instead of 32 makes it 4 times smaller (98 to 25 MB) and about twice as fast on a CPU (2.05 to 1.12 s per photo, one thread). The photo itself is not changed. Quantizing every layer cost 0.011 Dice; keeping the first layer and the last three in full precision brings that down to 0.001 (0.677 vs 0.678 on the 27 test photos, worst single photo 0.024 lower), so that version is served. For the classifier, 8 bits changed the grade on 8 of 54 photos and the referral advice on 4 (21 of 54 grades when its first and last layers were kept in full precision), so the classifier stays in full precision. [quantize_unet.py](quantize_unet.py) refuses to write the file if mean Dice drops by more than 0.01 or any photo's by more than 0.05; [results](docs/results/segmentation_1024_int8_results.json).
+- **Finding where six seconds went.** Each reply carries a `Server-Timing` header with the time of every stage. On Vercel it showed the U-Net taking 2.7 s and about 1.5 s spent just travelling between India and the US server. Moving the function to Mumbai saved about a second, and showing the grade before the lesion outline brought the first result down to 2 to 3 seconds. A second thread helped only 6%, because the free plan's 2 CPUs behave like about one core. See [utils/timing.py](utils/timing.py).
 - **A bamboo forest graded "Proliferative DR, refer".** Classifiers give a grade for any picture, and the original quality check (is the picture reddish?) let a yellow-green forest path through. The app now checks two measured features before grading: the corners of a fundus photo are black (0 to 2.3 out of 255 on 82 real photos, 13 or more on 13 non-retina photos) and red clearly outweighs green inside the eye (1.65 to 3.15 against 0.82 to 1.84). No real photo is blocked, every non-retina photo fails at least one test, and the user can still choose "Analyse anyway". See [utils/quality.py](utils/quality.py).
 - **Seeding matters.** Two "identical" unseeded segmentation runs gave validation Dice of 0.628 and 0.526. Everything is seeded now.
 
@@ -124,6 +126,8 @@ The original local pipeline (`train.py`, `evaluate.py`, `segmentation/seg_train_
 |---|---|
 | `app.py`, `predict.py`, `segmentation/seg_predict.py` | Web app and model inference (ONNX Runtime) |
 | `utils/fundus.py` | Photo preparation shared by the app and the export script (crop to the eye, resize) |
+| `utils/quality.py` | The "is this a fundus photo?" check and the dark or blurred photo warnings |
+| `utils/timing.py`, `utils/runtime.py` | Per-stage timing (Server-Timing header) and the ONNX Runtime thread count |
 | `templates/`, `public/static/` | Web page, styles, sample images, older figures |
 | `notebook/` | Kaggle training notebooks (current training pipeline) |
 | `docs/PROJECT_HISTORY.md` | Timeline, decisions, every result and every mistake caught |
@@ -139,12 +143,15 @@ The original local pipeline (`train.py`, `evaluate.py`, `segmentation/seg_train_
 
 **Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. The U-Net is served in 8 bits (Dice 0.677 vs 0.678), the classifier in full precision. The page sends the photo to `/predict` (grade, heatmap, referral advice) and `/segment` (lesion overlay) at the same time, so the grade appears before the slower segmentation finishes. Pictures that do not look like a fundus photo get no grade unless the user asks for one anyway. Fifteen end-to-end tests pass.
 
-**Deployed** on Vercel (free plan, 2 GB). The Render free tier (512 MB) is too small for the current models.
+**Deployed** on Vercel (free plan, 2 GB, Mumbai region). The Render free tier (512 MB) is too small for the current models.
+
+**Paused** at the end of November 2026. The open items, in order of value: test the classifier on another dataset (for example the IDRiD grading set), check the fundus-photo check on other cameras (APTOS, DDR, Messidor), and look into the heatmap's attention to the rim of the eye. They are tracked in [docs/PROJECT_HISTORY.md](docs/PROJECT_HISTORY.md).
 
 **Known weaknesses:**
 - APTOS photos come from one hospital network in India (Aravind Eye Hospital). Performance on other cameras and populations is unknown.
 - The heatmaps sometimes light up the bright rim of the eye, which suggests the model partly relies on it, a possible shortcut worth investigating.
 - Severe DR remains the weakest grade (F1 0.46), and the labels themselves are noisy: 21 groups of identical photos in the dataset carry different grades.
+- The fundus-photo check was tuned on IDRiD photos and 13 non-retina pictures. Photos from other cameras may occasionally be flagged; "Analyse anyway" covers that.
 - Segmentation covers hard exudates only, from 54 training photos. It misses photos with only a few tiny exudates (worst test photo: Dice 0.30).
 - Not clinically validated, not a medical device.
 
