@@ -132,3 +132,28 @@ def test_server_timing_header():
     for stage in ("total", "photo", "classifier", "heatmap", "quality", "unet", "overlay", "reply"):
         assert f"{stage};dur=" in header
     assert "env;desc=" in header
+
+
+def test_grade_and_segmentation_as_separate_requests():
+    # The page asks /predict without segmentation and /segment for the overlay.
+    with open(os.path.join(SAMPLES, "idrid_55.jpg"), "rb") as f:
+        data = f.read()
+    grade = client.post("/predict", data={"file": (io.BytesIO(data), "a.jpg"), "segmentation": "separate"},
+                        content_type="multipart/form-data")
+    assert grade.status_code == 200
+    body = grade.get_json()
+    assert body["predicted_class"] in CLASS_NAMES and "exudate_overlay_url" not in body
+    assert "unet;dur=" not in grade.headers["Server-Timing"]
+
+    seg = client.post("/segment", data={"file": (io.BytesIO(data), "a.jpg")},
+                      content_type="multipart/form-data")
+    assert seg.status_code == 200
+    body = seg.get_json()
+    assert is_jpeg_data_url(body["exudate_overlay_url"]) and body["lesion_area_pct"] > 0
+    assert "classifier;dur=" not in seg.headers["Server-Timing"]
+
+
+def test_segment_rejects_non_images():
+    response = client.post("/segment", data={"file": (io.BytesIO(b"hello"), "notes.txt")},
+                           content_type="multipart/form-data")
+    assert response.status_code == 400

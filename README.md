@@ -106,7 +106,7 @@ venv\Scripts\activate            # Windows
 # source venv/bin/activate       # macOS / Linux
 pip install -r requirements.txt  # web app only: ONNX Runtime, no PyTorch
 python app.py                    # then open http://localhost:5000
-python -m pytest -q              # 10 end-to-end tests
+python -m pytest -q              # 13 end-to-end tests
 ```
 
 **Retraining** is done in Kaggle notebooks on a free T4 GPU. Each notebook lists its inputs at the top, runs a preflight check before training, and exports an ONNX model for the app:
@@ -136,7 +136,7 @@ The original local pipeline (`train.py`, `evaluate.py`, `segmentation/seg_train_
 
 ## Status and limitations
 
-**Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. The U-Net is served in 8 bits (Dice 0.677 vs 0.678), the classifier in full precision. Ten end-to-end tests pass.
+**Done:** both new models are trained, evaluated once on held-out data, exported to ONNX, checked against PyTorch, and served by the app. The app prepares photos exactly as in training (crop to the eye, resize to 512x512) and shows the heatmap in the eye's real proportions. The U-Net is served in 8 bits (Dice 0.677 vs 0.678), the classifier in full precision. The page sends the photo to `/predict` (grade, heatmap, referral advice) and `/segment` (lesion overlay) at the same time, so the grade appears before the slower segmentation finishes. Thirteen end-to-end tests pass.
 
 **Deployed** on Vercel (free plan, 2 GB). The Render free tier (512 MB) is too small for the current models.
 

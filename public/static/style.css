@@ -89,6 +89,15 @@ body {
   animation: spin .9s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+.spinner--small { width: 28px; height: 28px; border-width: 3px; margin: 0 0 .6rem; }
+
+/* Lesion panel while the segmentation request is still running */
+.pending-panel {
+  aspect-ratio: 1 / 1; width: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  border: 1px dashed var(--border); border-radius: 8px;
+  color: var(--text-muted); font-size: .85rem; background: #f8fafc;
+}
 .loading__text { font-weight: 600; font-size: 1.1rem; }
 .loading__sub  { color: var(--text-muted); font-size: .9rem; margin-top: .4rem; }
 
